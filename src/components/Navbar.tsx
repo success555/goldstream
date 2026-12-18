@@ -68,14 +68,14 @@ export function Navbar({
     : isAdmin
     ? [
         { id: "overview", label: "Overview", shortLabel: "Home", icon: Layers },
-        { id: "studio", label: "Live Studio", shortLabel: "Studio", icon: Sparkles },
+        { id: "studio", label: "Dashboard", shortLabel: "Dashboard", icon: Sparkles },
         { id: "pricing", label: "Pricing", shortLabel: "Pricing", icon: CreditCard },
         { id: "users", label: "Users", shortLabel: "Users", icon: Users },
         { id: "docs", label: "API Docs", shortLabel: "Docs", icon: BookOpen },
         { id: "websocket", label: "WS Lab", shortLabel: "WS Lab", icon: Radio },
       ]
     : [
-        { id: "studio", label: "Live Studio", shortLabel: "Studio", icon: Sparkles },
+        { id: "studio", label: "Dashboard", shortLabel: "Dashboard", icon: Sparkles },
         { id: "pricing", label: "Pricing", shortLabel: "Pricing", icon: CreditCard },
       ];
 

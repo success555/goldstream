@@ -382,7 +382,7 @@ export function StudioSection({
           <div className="flex items-center gap-2">
             <Wand2 className="h-5 w-5 text-amber-400" />
             <h1 className="text-xl font-bold text-white sm:text-2xl">
-              Goldstream Camera &rarr; Image Studio
+              Goldstream Dashboard
             </h1>
           </div>
           <p className="mt-1 text-xs text-zinc-400 sm:text-sm">

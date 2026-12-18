@@ -110,7 +110,7 @@ export function LandingPageSection({ onViewPricing }: LandingPageSectionProps) {
                 className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-xl border border-white/15 bg-zinc-900 px-6 py-3 text-sm font-semibold text-white transition hover:border-amber-500/40 hover:bg-zinc-800"
               >
                 <LogIn className="h-4 w-4 text-amber-400" />
-                Sign In to Live Studio
+                Sign In to Dashboard
               </Link>
             </div>
           </div>
@@ -327,7 +327,7 @@ export function LandingPageSection({ onViewPricing }: LandingPageSectionProps) {
           Ready to Launch Your Live Stream?
         </h2>
         <p className="mx-auto mt-2 max-w-lg text-xs text-zinc-300 sm:text-sm">
-          Create your account with Clerk and go straight into the Goldstream Live Studio.
+          Create your account with Clerk and go straight into your Goldstream Dashboard.
         </p>
         <div className="mt-5 flex flex-col justify-center gap-3 sm:flex-row">
           <Link

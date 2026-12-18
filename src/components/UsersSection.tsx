@@ -93,7 +93,7 @@ export function UsersSection({ onPreviewUserView }: UsersSectionProps) {
             className="inline-flex min-h-[40px] items-center gap-2 rounded-xl border border-amber-500/40 bg-amber-500/15 px-3.5 py-2 text-xs font-semibold text-amber-300 transition hover:bg-amber-500/25"
           >
             <Eye className="h-4 w-4" />
-            Preview User View (Live Studio)
+            Preview User View (Dashboard)
           </button>
 
           <button

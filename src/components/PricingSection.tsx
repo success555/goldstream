@@ -197,7 +197,7 @@ export function PricingSection({ onNavigate }: PricingSectionProps) {
           onClick={() => onNavigate("studio")}
           className="inline-flex min-h-[42px] shrink-0 items-center justify-center gap-2 rounded-xl border border-amber-500/40 bg-amber-500/15 px-4 py-2 text-xs font-semibold text-amber-300 transition hover:bg-amber-500/25"
         >
-          Open Camera Studio
+          Open Dashboard
           <ArrowRight className="h-3.5 w-3.5" />
         </button>
       </div>

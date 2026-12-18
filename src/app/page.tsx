@@ -15,7 +15,8 @@ import { DEFAULT_VIDU_HOST } from "@/lib/vidu-docs";
 
 function HomePageInner() {
   const searchParams = useSearchParams();
-  const requestedTab = searchParams.get("tab") as AppTab | null;
+  const rawTab = searchParams.get("tab");
+  const requestedTab = (rawTab === "dashboard" ? "studio" : rawTab) as AppTab | null;
 
   const [activeTab, setActiveTab] = useState<AppTab>(
     requestedTab === "pricing" ? "pricing" : "landing"
