@@ -36,6 +36,7 @@ type OutputMode = "subject_and_bg" | "subject_only" | "background_only";
 
 interface StudioSectionProps {
   demoMode: boolean;
+  isAdmin: boolean;
   customToken: string;
   customHost: string;
 }
@@ -81,6 +82,7 @@ function redactDataUrisForDisplay(obj: unknown): unknown {
 
 export function StudioSection({
   demoMode,
+  isAdmin,
   customToken,
   customHost,
 }: StudioSectionProps) {
@@ -94,7 +96,7 @@ export function StudioSection({
   const [targetImage, setTargetImage] = useState<UploadedImageValue | null>(null);
   const [backgroundImage, setBackgroundImage] =
     useState<UploadedImageValue | null>(null);
-  const [resolution, setResolution] = useState("720p");
+  const [resolution, setResolution] = useState("1080p");
 
   const [cameraState, setCameraState] = useState<CameraStreamState>({
     active: false,
@@ -325,6 +327,15 @@ export function StudioSection({
         }
       } else {
         setSessionActive(false);
+        const upstreamReason = (json.data as { reason?: string } | undefined)?.reason;
+        const upstreamMsg = (json.data as { message?: string } | undefined)?.message;
+        if (!isAdmin) {
+          setValidationError(
+            upstreamReason === "CreditInsufficient"
+              ? "Streaming credits are currently unavailable. Please contact support or try again later."
+              : upstreamMsg || json.error || "Unable to start live stream. Please try again."
+          );
+        }
       }
     } catch (err) {
       setSessionActive(false);
@@ -333,6 +344,11 @@ export function StudioSection({
         status: 500,
         error: err instanceof Error ? err.message : "Network error",
       });
+      if (!isAdmin) {
+        setValidationError(
+          err instanceof Error ? err.message : "Unable to start live stream."
+        );
+      }
     } finally {
       setIsLoading(false);
     }
@@ -390,9 +406,11 @@ export function StudioSection({
           </p>
         </div>
 
-        <span className="inline-flex w-fit items-center gap-1.5 rounded-full border border-amber-500/30 bg-amber-500/10 px-3 py-1 font-mono text-xs font-semibold text-amber-300">
-          POST /live/v1/streams
-        </span>
+        {isAdmin && (
+          <span className="inline-flex w-fit items-center gap-1.5 rounded-full border border-amber-500/30 bg-amber-500/10 px-3 py-1 font-mono text-xs font-semibold text-amber-300">
+            POST /live/v1/streams
+          </span>
+        )}
       </div>
 
       {/* Mobile Pane Switcher */}
@@ -431,7 +449,7 @@ export function StudioSection({
         >
           <div className="flex items-center justify-between border-b border-white/10 pb-3">
             <span className="font-mono text-xs text-amber-300">
-              Vidu S3-Editing Stream
+              {isAdmin ? "Vidu S3-Editing Stream" : "Stream Setup"}
             </span>
             <span className="rounded-md bg-white/5 px-2 py-0.5 text-[11px] text-zinc-400">
               Max 2 Ref Images
@@ -487,53 +505,57 @@ export function StudioSection({
             />
           )}
 
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="mb-1 block text-xs font-medium text-zinc-300">
-                Model
-              </label>
-              <select
-                value={model}
-                onChange={(e) => setModel(e.target.value as "vidu-s3" | "vidu-s2")}
-                className="w-full rounded-xl border border-white/10 bg-zinc-950 px-3 py-2.5 text-sm text-white focus:border-amber-500/60 focus:outline-none"
-              >
-                <option value="vidu-s3">vidu-s3 (Recommended)</option>
-                <option value="vidu-s2">vidu-s2</option>
-              </select>
-            </div>
+          {isAdmin && (
+            <>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-zinc-300">
+                    Model
+                  </label>
+                  <select
+                    value={model}
+                    onChange={(e) => setModel(e.target.value as "vidu-s3" | "vidu-s2")}
+                    className="w-full rounded-xl border border-white/10 bg-zinc-950 px-3 py-2.5 text-sm text-white focus:border-amber-500/60 focus:outline-none"
+                  >
+                    <option value="vidu-s3">vidu-s3 (Recommended)</option>
+                    <option value="vidu-s2">vidu-s2</option>
+                  </select>
+                </div>
 
-            <div>
-              <label className="mb-1 block text-xs font-medium text-zinc-300">
-                Resolution
-              </label>
-              <select
-                value={resolution}
-                onChange={(e) => setResolution(e.target.value)}
-                className="w-full rounded-xl border border-white/10 bg-zinc-950 px-3 py-2.5 text-sm text-white focus:border-amber-500/60 focus:outline-none"
-              >
-                <option value="540p">540p</option>
-                <option value="720p">720p</option>
-                <option value="1080p">1080p</option>
-              </select>
-            </div>
-          </div>
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-zinc-300">
+                    Resolution
+                  </label>
+                  <select
+                    value={resolution}
+                    onChange={(e) => setResolution(e.target.value)}
+                    className="w-full rounded-xl border border-white/10 bg-zinc-950 px-3 py-2.5 text-sm text-white focus:border-amber-500/60 focus:outline-none"
+                  >
+                    <option value="540p">540p</option>
+                    <option value="720p">720p</option>
+                    <option value="1080p">1080p</option>
+                  </select>
+                </div>
+              </div>
 
-          {model === "vidu-s2" && (
-            <div>
-              <label className="mb-1 block text-xs font-medium text-zinc-300">
-                Transform Mode (vidu-s2 only)
-              </label>
-              <select
-                value={editType}
-                onChange={(e) => setEditType(e.target.value)}
-                className="w-full rounded-xl border border-white/10 bg-zinc-950 px-3 py-2.5 text-sm text-white focus:border-amber-500/60 focus:outline-none"
-              >
-                <option value="subject_replacement">subject_replacement</option>
-                <option value="background_replacement">background_replacement</option>
-                <option value="style_transfer">style_transfer</option>
-                <option value="virtual_try-on">virtual_try-on</option>
-              </select>
-            </div>
+              {model === "vidu-s2" && (
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-zinc-300">
+                    Transform Mode (vidu-s2 only)
+                  </label>
+                  <select
+                    value={editType}
+                    onChange={(e) => setEditType(e.target.value)}
+                    className="w-full rounded-xl border border-white/10 bg-zinc-950 px-3 py-2.5 text-sm text-white focus:border-amber-500/60 focus:outline-none"
+                  >
+                    <option value="subject_replacement">subject_replacement</option>
+                    <option value="background_replacement">background_replacement</option>
+                    <option value="style_transfer">style_transfer</option>
+                    <option value="virtual_try-on">virtual_try-on</option>
+                  </select>
+                </div>
+              )}
+            </>
           )}
 
           <div>
@@ -614,23 +636,27 @@ export function StudioSection({
                 </span>
               </div>
               <div className="flex items-center gap-2 font-mono text-[11px]">
-                {wsAcked && (
+                {isAdmin && wsAcked && (
                   <span className="rounded-md bg-emerald-500/15 px-2 py-0.5 text-emerald-300">
                     conn_init_ack
                   </span>
                 )}
-                <span className="rounded-md bg-white/5 px-2 py-0.5 text-zinc-300">
-                  {resolution}
-                </span>
-                <span
-                  className={`rounded-md px-2 py-0.5 ${
-                    demoMode
-                      ? "bg-amber-500/15 text-amber-300"
-                      : "bg-emerald-500/15 text-emerald-300"
-                  }`}
-                >
-                  {demoMode ? "DEMO" : "LIVE"}
-                </span>
+                {isAdmin && (
+                  <span className="rounded-md bg-white/5 px-2 py-0.5 text-zinc-300">
+                    {resolution}
+                  </span>
+                )}
+                {isAdmin && (
+                  <span
+                    className={`rounded-md px-2 py-0.5 ${
+                      demoMode
+                        ? "bg-amber-500/15 text-amber-300"
+                        : "bg-emerald-500/15 text-emerald-300"
+                    }`}
+                  >
+                    {demoMode ? "DEMO" : "LIVE"}
+                  </span>
+                )}
               </div>
             </div>
 
@@ -782,7 +808,7 @@ export function StudioSection({
                 )}
               </div>
 
-              {wsLogs.length > 0 && (
+              {isAdmin && wsLogs.length > 0 && (
                 <div className="rounded-xl border border-white/10 bg-[#0d0e13] p-3">
                   <p className="mb-1.5 text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
                     Vidu S3-Editing Signaling Log (WSS conn_init &rarr; RTC)
@@ -797,56 +823,58 @@ export function StudioSection({
             </div>
           </div>
 
-          {/* JSON Response Output */}
-          <div className="overflow-hidden rounded-2xl border border-white/10 bg-[#111216]">
-            <div className="flex items-center justify-between border-b border-white/10 px-4 py-3">
-              <div className="flex items-center gap-2">
-                {result?.error || (result && result.status >= 400) ? (
-                  <AlertCircle className="h-4 w-4 text-rose-400" />
-                ) : (
-                  <CheckCircle2 className="h-4 w-4 text-emerald-400" />
-                )}
-                <span className="text-xs font-semibold text-white">
-                  API Proxy Response
-                </span>
-                {result && (
-                  <span className="rounded bg-white/5 px-2 py-0.5 font-mono text-[11px] text-zinc-300">
-                    HTTP {result.status}
+          {/* JSON Response Output (Admin Only) */}
+          {isAdmin && (
+            <div className="overflow-hidden rounded-2xl border border-white/10 bg-[#111216]">
+              <div className="flex items-center justify-between border-b border-white/10 px-4 py-3">
+                <div className="flex items-center gap-2">
+                  {result?.error || (result && result.status >= 400) ? (
+                    <AlertCircle className="h-4 w-4 text-rose-400" />
+                  ) : (
+                    <CheckCircle2 className="h-4 w-4 text-emerald-400" />
+                  )}
+                  <span className="text-xs font-semibold text-white">
+                    API Proxy Response
                   </span>
+                  {result && (
+                    <span className="rounded bg-white/5 px-2 py-0.5 font-mono text-[11px] text-zinc-300">
+                      HTTP {result.status}
+                    </span>
+                  )}
+                </div>
+
+                {result && (
+                  <button
+                    type="button"
+                    onClick={handleCopyJson}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-white/5 px-2.5 py-1 text-xs text-zinc-300 transition hover:bg-white/10"
+                  >
+                    {copied ? (
+                      <Check className="h-3.5 w-3.5 text-emerald-400" />
+                    ) : (
+                      <Copy className="h-3.5 w-3.5" />
+                    )}
+                    {copied ? "Copied" : "Copy"}
+                  </button>
                 )}
               </div>
 
-              {result && (
-                <button
-                  type="button"
-                  onClick={handleCopyJson}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-white/5 px-2.5 py-1 text-xs text-zinc-300 transition hover:bg-white/10"
-                >
-                  {copied ? (
-                    <Check className="h-3.5 w-3.5 text-emerald-400" />
-                  ) : (
-                    <Copy className="h-3.5 w-3.5" />
-                  )}
-                  {copied ? "Copied" : "Copy"}
-                </button>
+              <pre className="max-h-80 overflow-x-auto overflow-y-auto bg-zinc-950 p-4 font-mono text-xs leading-relaxed text-zinc-200">
+                {result
+                  ? JSON.stringify(redactDataUrisForDisplay(result), null, 2)
+                  : JSON.stringify(
+                      redactDataUrisForDisplay(buildRequestBody()),
+                      null,
+                      2
+                    )}
+              </pre>
+              {!result && (
+                <div className="border-t border-white/10 bg-zinc-900/50 px-4 py-2 text-[11px] text-zinc-400">
+                  Showing live request payload preview (base64 strings abbreviated for readability).
+                </div>
               )}
             </div>
-
-            <pre className="max-h-80 overflow-x-auto overflow-y-auto bg-zinc-950 p-4 font-mono text-xs leading-relaxed text-zinc-200">
-              {result
-                ? JSON.stringify(redactDataUrisForDisplay(result), null, 2)
-                : JSON.stringify(
-                    redactDataUrisForDisplay(buildRequestBody()),
-                    null,
-                    2
-                  )}
-            </pre>
-            {!result && (
-              <div className="border-t border-white/10 bg-zinc-900/50 px-4 py-2 text-[11px] text-zinc-400">
-                Showing live request payload preview (base64 strings abbreviated for readability).
-              </div>
-            )}
-          </div>
+          )}
         </div>
       </div>
     </div>

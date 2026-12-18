@@ -215,6 +215,7 @@ export function GoldstreamApp({
               (!effectiveAdmin && activeTab !== "pricing")) && (
               <StudioSection
                 demoMode={demoMode}
+                isAdmin={effectiveAdmin}
                 customToken={customToken}
                 customHost={customHost}
               />
