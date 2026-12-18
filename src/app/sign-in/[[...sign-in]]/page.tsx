@@ -4,6 +4,7 @@ import { ClerkLoaded, ClerkLoading, SignIn } from "@clerk/nextjs";
 import { Activity, ArrowLeft, Loader2 } from "lucide-react";
 import { getGoldstreamSessionContext } from "@/lib/auth";
 import { GOLDSTREAM_CLERK_APPEARANCE } from "@/lib/clerk-theme";
+import { ClerkSignedInRedirect } from "@/components/ClerkClientSync";
 
 export const dynamic = "force-dynamic";
 
@@ -73,6 +74,7 @@ export default async function SignInPage() {
             </div>
           </ClerkLoading>
           <ClerkLoaded>
+            <ClerkSignedInRedirect to="/dashboard" />
             <SignIn
               path="/sign-in"
               routing="path"

@@ -1,5 +1,4 @@
 import React, { Suspense } from "react";
-import { redirect } from "next/navigation";
 import { GoldstreamApp } from "@/components/GoldstreamApp";
 import { getGoldstreamSessionContext } from "@/lib/auth";
 import { isSupabaseConfigured } from "@/lib/supabase";
@@ -10,10 +9,6 @@ export const dynamic = "force-dynamic";
 
 export default async function DashboardPage() {
   const ctx = await getGoldstreamSessionContext();
-  if (ctx.clerkConfigured && !ctx.signedIn) {
-    redirect("/sign-in");
-  }
-
   const hasViduKey = Boolean(process.env.VIDU_API_KEY?.trim());
   const viduHost = process.env.VIDU_API_HOST?.trim() || DEFAULT_VIDU_HOST;
 
@@ -32,6 +27,7 @@ export default async function DashboardPage() {
         initialSupabaseConfigured={isSupabaseConfigured()}
         initialResendConfigured={isResendConfigured()}
         defaultSignedInTab="studio"
+        isDashboardRoute
       />
     </Suspense>
   );

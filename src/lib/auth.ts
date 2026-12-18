@@ -32,7 +32,6 @@ export interface GoldstreamSessionContext {
 
 export async function getGoldstreamSessionContext(): Promise<GoldstreamSessionContext> {
   if (!isClerkConfigured()) {
-    // Default to regular User view when Clerk is not configured
     return {
       clerkConfigured: false,
       signedIn: false,
@@ -42,40 +41,70 @@ export async function getGoldstreamSessionContext(): Promise<GoldstreamSessionCo
     };
   }
 
+  let userId: string | null = null;
+  let sessionClaims: Record<string, unknown> | null = null;
   try {
-    const { userId } = await auth();
-    if (!userId) {
-      return {
-        clerkConfigured: true,
-        signedIn: false,
-        isAdmin: false,
-        user: null,
-        profile: null,
-      };
-    }
+    const authRes = await auth();
+    userId = authRes.userId;
+    sessionClaims = (authRes.sessionClaims as Record<string, unknown> | null) ?? null;
+  } catch {
+    return {
+      clerkConfigured: true,
+      signedIn: false,
+      isAdmin: false,
+      user: null,
+      profile: null,
+    };
+  }
 
+  if (!userId) {
+    return {
+      clerkConfigured: true,
+      signedIn: false,
+      isAdmin: false,
+      user: null,
+      profile: null,
+    };
+  }
+
+  let primaryEmail = "";
+  let fullName: string | null = null;
+  let imageUrl: string | null = null;
+  let metaRole: string | undefined = (
+    sessionClaims?.metadata as { role?: string } | undefined
+  )?.role;
+
+  try {
     const user = await currentUser();
-    const primaryEmail =
-      user?.emailAddresses?.find((e) => e.id === user.primaryEmailAddressId)
-        ?.emailAddress ||
-      user?.emailAddresses?.[0]?.emailAddress ||
-      "";
-    const fullName =
-      [user?.firstName, user?.lastName].filter(Boolean).join(" ") ||
-      user?.username ||
-      null;
+    if (user) {
+      primaryEmail =
+        user.emailAddresses?.find((e) => e.id === user.primaryEmailAddressId)
+          ?.emailAddress ||
+        user.emailAddresses?.[0]?.emailAddress ||
+        "";
+      fullName =
+        [user.firstName, user.lastName].filter(Boolean).join(" ") ||
+        user.username ||
+        null;
+      imageUrl = user.imageUrl ?? null;
+      metaRole =
+        (user.publicMetadata as { role?: string } | undefined)?.role ??
+        metaRole;
+    }
+  } catch {
+    // Keep signedIn: true even if currentUser() lookup fails transiently
+  }
 
-    const metaRole = (user?.publicMetadata as { role?: string } | undefined)
-      ?.role;
-    const isAdmin = metaRole === "admin";
+  const isAdmin = metaRole === "admin";
+  let profile: ProfileRecord | null = null;
 
-    let profile: ProfileRecord | null = null;
-    if (primaryEmail) {
+  if (primaryEmail) {
+    try {
       const synced = await syncProfileToSupabase({
         clerkUserId: userId,
         email: primaryEmail,
         fullName,
-        avatarUrl: user?.imageUrl ?? null,
+        avatarUrl: imageUrl,
         role: isAdmin ? "admin" : "user",
       });
       profile = synced.profile;
@@ -88,27 +117,21 @@ export async function getGoldstreamSessionContext(): Promise<GoldstreamSessionCo
           meta: { name: fullName || "" },
         });
       }
+    } catch {
+      // Never block sign-in if Supabase tables are not created yet
     }
-
-    return {
-      clerkConfigured: true,
-      signedIn: true,
-      isAdmin,
-      user: {
-        clerkUserId: userId,
-        email: primaryEmail,
-        fullName,
-        imageUrl: user?.imageUrl ?? null,
-      },
-      profile,
-    };
-  } catch {
-    return {
-      clerkConfigured: true,
-      signedIn: false,
-      isAdmin: false,
-      user: null,
-      profile: null,
-    };
   }
+
+  return {
+    clerkConfigured: true,
+    signedIn: true,
+    isAdmin,
+    user: {
+      clerkUserId: userId,
+      email: primaryEmail,
+      fullName,
+      imageUrl,
+    },
+    profile,
+  };
 }

@@ -1,7 +1,9 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
+import Link from "next/link";
 import { useSearchParams } from "next/navigation";
+import { Loader2, LogIn, UserPlus } from "lucide-react";
 import { Navbar, type AppTab } from "@/components/Navbar";
 import { LandingPageSection } from "@/components/LandingPageSection";
 import { OverviewSection } from "@/components/OverviewSection";
@@ -11,6 +13,7 @@ import { UsersSection } from "@/components/UsersSection";
 import { ApiDocsSection } from "@/components/ApiDocsSection";
 import { WebSocketLabSection } from "@/components/WebSocketLabSection";
 import { SettingsModal } from "@/components/SettingsModal";
+import { ClerkClientSync } from "@/components/ClerkClientSync";
 import type { GoldstreamSessionContext } from "@/lib/auth";
 
 interface GoldstreamAppProps {
@@ -20,6 +23,7 @@ interface GoldstreamAppProps {
   initialSupabaseConfigured: boolean;
   initialResendConfigured: boolean;
   defaultSignedInTab?: AppTab;
+  isDashboardRoute?: boolean;
 }
 
 export function GoldstreamApp({
@@ -29,6 +33,7 @@ export function GoldstreamApp({
   initialSupabaseConfigured,
   initialResendConfigured,
   defaultSignedInTab = "studio",
+  isDashboardRoute = false,
 }: GoldstreamAppProps) {
   const searchParams = useSearchParams();
   const rawTab = searchParams.get("tab");
@@ -40,7 +45,7 @@ export function GoldstreamApp({
   const initialAdmin = Boolean(initialSignedIn && initialContext.isAdmin);
 
   const [activeTab, setActiveTab] = useState<AppTab>(() => {
-    if (!initialSignedIn) {
+    if (!initialSignedIn && !isDashboardRoute) {
       return requestedTab === "pricing" ? "pricing" : "landing";
     }
     if (!initialAdmin) {
@@ -60,6 +65,9 @@ export function GoldstreamApp({
     initialContext.clerkConfigured
   );
   const [signedIn, setSignedIn] = useState(initialSignedIn);
+  const [clientAuthLoaded, setClientAuthLoaded] = useState(
+    !initialContext.clerkConfigured
+  );
   const [supabaseConfigured, setSupabaseConfigured] = useState(
     initialSupabaseConfigured
   );
@@ -71,26 +79,43 @@ export function GoldstreamApp({
   const [customHost, setCustomHost] = useState(initialViduHost);
   const [settingsOpen, setSettingsOpen] = useState(false);
 
-  // Keep client auth & status synced cleanly without cache
+  const handleClerkClientSync = useCallback(
+    (state: { isLoaded: boolean; isSignedIn: boolean; isAdmin: boolean }) => {
+      setClientAuthLoaded(state.isLoaded);
+      setSignedIn(state.isSignedIn);
+      setRealIsAdmin(state.isAdmin);
+
+      if (state.isSignedIn) {
+        setActiveTab((prev) => {
+          if (prev === "landing") return defaultSignedInTab;
+          if (!state.isAdmin && !["studio", "pricing"].includes(prev)) {
+            return "studio";
+          }
+          return prev;
+        });
+      }
+    },
+    [defaultSignedInTab]
+  );
+
   useEffect(() => {
     fetch("/api/auth/me", { cache: "no-store" })
       .then((res) => res.json())
       .then((ctx) => {
         setClerkConfigured(Boolean(ctx?.clerkConfigured));
-        const isSignedIn = Boolean(ctx?.signedIn);
-        setSignedIn(isSignedIn);
+        const serverSignedIn = Boolean(ctx?.signedIn);
         setSupabaseConfigured(Boolean(ctx?.supabaseConfigured));
         setResendConfigured(Boolean(ctx?.resendConfigured));
 
-        const adminFlag = Boolean(isSignedIn && ctx?.isAdmin);
-        setRealIsAdmin(adminFlag);
-
-        if (!isSignedIn) {
-          setActiveTab(requestedTab === "pricing" ? "pricing" : "landing");
-        } else if (!adminFlag) {
-          setActiveTab(requestedTab === "pricing" ? "pricing" : "studio");
-        } else if (requestedTab && requestedTab !== "landing") {
-          setActiveTab(requestedTab);
+        if (serverSignedIn) {
+          setSignedIn(true);
+          const adminFlag = Boolean(ctx?.isAdmin);
+          setRealIsAdmin(adminFlag);
+          setActiveTab((prev) => {
+            if (requestedTab && requestedTab !== "landing") return requestedTab;
+            if (prev === "landing") return defaultSignedInTab;
+            return prev;
+          });
         }
       })
       .catch(() => {});
@@ -107,7 +132,7 @@ export function GoldstreamApp({
         }
       })
       .catch(() => {});
-  }, [requestedTab]);
+  }, [requestedTab, defaultSignedInTab]);
 
   const effectiveAdmin = realIsAdmin && !previewAsUser;
 
@@ -123,6 +148,8 @@ export function GoldstreamApp({
 
   return (
     <div className="gold-grid-bg min-h-screen pb-20 md:pb-8">
+      {clerkConfigured && <ClerkClientSync onSync={handleClerkClientSync} />}
+
       <Navbar
         activeTab={activeTab}
         onSelectTab={setActiveTab}
@@ -138,7 +165,42 @@ export function GoldstreamApp({
       />
 
       <main className="mx-auto max-w-7xl px-4 pt-6 sm:px-6 lg:px-8">
-        {!signedIn ? (
+        {isDashboardRoute && !signedIn && clerkConfigured && !clientAuthLoaded ? (
+          <div className="mx-auto my-12 flex max-w-md flex-col items-center justify-center rounded-2xl border border-white/10 bg-[#111216] p-10 text-center">
+            <Loader2 className="h-6 w-6 animate-spin text-amber-400" />
+            <p className="mt-3 text-sm font-semibold text-white">
+              Opening your Goldstream Dashboard...
+            </p>
+            <p className="mt-1 text-xs text-zinc-400">
+              Verifying your Clerk session
+            </p>
+          </div>
+        ) : isDashboardRoute && !signedIn && clerkConfigured && clientAuthLoaded ? (
+          <div className="mx-auto my-12 max-w-md rounded-2xl border border-white/10 bg-[#111216] p-6 text-center shadow-2xl">
+            <h1 className="text-lg font-bold text-white">
+              Sign in to open your Dashboard
+            </h1>
+            <p className="mt-1.5 text-xs text-zinc-400">
+              Your session is signed out. Sign in or create an account to continue.
+            </p>
+            <div className="mt-5 flex flex-col gap-2.5 sm:flex-row sm:justify-center">
+              <Link
+                href="/sign-in"
+                className="inline-flex min-h-[42px] items-center justify-center gap-2 rounded-xl bg-amber-500 px-5 py-2 text-xs font-semibold text-zinc-950"
+              >
+                <LogIn className="h-3.5 w-3.5" />
+                Sign In
+              </Link>
+              <Link
+                href="/sign-up"
+                className="inline-flex min-h-[42px] items-center justify-center gap-2 rounded-xl border border-white/15 bg-zinc-900 px-5 py-2 text-xs font-semibold text-white"
+              >
+                <UserPlus className="h-3.5 w-3.5 text-amber-400" />
+                Sign Up
+              </Link>
+            </div>
+          </div>
+        ) : !signedIn && clerkConfigured ? (
           activeTab === "pricing" ? (
             <PricingSection onNavigate={setActiveTab} />
           ) : (
