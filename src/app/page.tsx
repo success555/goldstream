@@ -18,11 +18,13 @@ function HomePageInner() {
   const searchParams = useSearchParams();
   const requestedTab = searchParams.get("tab") as AppTab | null;
 
-  const [activeTab, setActiveTab] = useState<AppTab>(requestedTab || "overview");
+  const [activeTab, setActiveTab] = useState<AppTab>(
+    requestedTab === "pricing" ? "pricing" : "studio"
+  );
   const [demoMode, setDemoMode] = useState(true);
   const [hasServerKey, setHasServerKey] = useState(false);
 
-  const [realIsAdmin, setRealIsAdmin] = useState(true);
+  const [realIsAdmin, setRealIsAdmin] = useState(false);
   const [previewAsUser, setPreviewAsUser] = useState(false);
   const [clerkConfigured, setClerkConfigured] = useState(false);
   const [signedIn, setSignedIn] = useState(false);
@@ -55,13 +57,15 @@ function HomePageInner() {
         setSupabaseConfigured(Boolean(ctx?.supabaseConfigured));
         setResendConfigured(Boolean(ctx?.resendConfigured));
 
-        const adminFlag = Boolean(ctx?.isAdmin);
+        const adminFlag = Boolean(ctx?.signedIn && ctx?.isAdmin);
         setRealIsAdmin(adminFlag);
 
         if (!adminFlag) {
           setActiveTab(requestedTab === "pricing" ? "pricing" : "studio");
         } else if (requestedTab) {
           setActiveTab(requestedTab);
+        } else {
+          setActiveTab("overview");
         }
       })
       .catch(() => {});

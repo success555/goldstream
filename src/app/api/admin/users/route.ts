@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { clerkClient } from "@clerk/nextjs/server";
-import { getGoldstreamSessionContext, isClerkConfigured, isEmailAdmin } from "@/lib/auth";
+import { getGoldstreamSessionContext, isClerkConfigured } from "@/lib/auth";
 import { getSupabaseAdmin, isSupabaseConfigured } from "@/lib/supabase";
 
 export interface AdminUserItem {
@@ -23,7 +23,7 @@ const PLAN_CREDITS: Record<"standard" | "premium" | "ultimate", { priceCents: nu
 
 export async function GET() {
   const ctx = await getGoldstreamSessionContext();
-  if (!ctx.isAdmin || (ctx.clerkConfigured && !ctx.signedIn)) {
+  if (!ctx.signedIn || !ctx.isAdmin) {
     return NextResponse.json({ error: "Admin access required" }, { status: 403 });
   }
 
@@ -64,8 +64,7 @@ export async function GET() {
           u.username ||
           null;
         const metaRole = (u.publicMetadata as { role?: string } | undefined)?.role;
-        const role: "admin" | "user" =
-          metaRole === "admin" || isEmailAdmin(email) ? "admin" : "user";
+        const role: "admin" | "user" = metaRole === "admin" ? "admin" : "user";
 
         const sbRow = profileByClerkId.get(u.id);
         seenClerkIds.add(u.id);
@@ -124,7 +123,7 @@ interface PatchUserBody {
 
 export async function PATCH(req: NextRequest) {
   const ctx = await getGoldstreamSessionContext();
-  if (!ctx.isAdmin || (ctx.clerkConfigured && !ctx.signedIn)) {
+  if (!ctx.signedIn || !ctx.isAdmin) {
     return NextResponse.json({ error: "Admin access required" }, { status: 403 });
   }
 

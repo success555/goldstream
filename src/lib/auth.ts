@@ -32,11 +32,11 @@ export interface GoldstreamSessionContext {
 
 export async function getGoldstreamSessionContext(): Promise<GoldstreamSessionContext> {
   if (!isClerkConfigured()) {
-    // Before Clerk keys are configured, preserve the Admin display locally.
+    // Default to regular User view when Clerk is not configured
     return {
       clerkConfigured: false,
       signedIn: false,
-      isAdmin: true,
+      isAdmin: false,
       user: null,
       profile: null,
     };
@@ -67,7 +67,7 @@ export async function getGoldstreamSessionContext(): Promise<GoldstreamSessionCo
 
     const metaRole = (user?.publicMetadata as { role?: string } | undefined)
       ?.role;
-    const isAdmin = metaRole === "admin" || isEmailAdmin(primaryEmail);
+    const isAdmin = metaRole === "admin";
 
     let profile: ProfileRecord | null = null;
     if (primaryEmail) {
