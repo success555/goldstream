@@ -1,5 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getGoldstreamSessionContext } from "@/lib/auth";
+import {
+  getGoldstreamClerkClient,
+  getGoldstreamSessionContext,
+} from "@/lib/auth";
 import { getSupabaseAdmin, isSupabaseConfigured } from "@/lib/supabase";
 
 export const dynamic = "force-dynamic";
@@ -19,17 +22,22 @@ export interface DashboardCreditsSummary {
 
 export async function GET(req: NextRequest) {
   const ctx = await getGoldstreamSessionContext(req);
+  const fb = ctx.fallbackBilling;
   const base: DashboardCreditsSummary = {
     signedIn: ctx.signedIn,
-    supabaseReady: false,
-    activePlan: ctx.profile?.active_plan ?? "none",
-    creditBalance: Number(ctx.profile?.credits_balance ?? 0),
-    monthlyAllowance: Number(ctx.profile?.monthly_credit_allowance ?? 0),
-    creditsUsedAllTime: 0,
-    creditsStreamedThisWeek: 0,
-    previousStreamCredits: 0,
-    previousStreamDurationSec: 0,
-    previousStreamAt: null,
+    supabaseReady: Boolean(ctx.profile),
+    activePlan: ctx.profile?.active_plan ?? fb?.activePlan ?? "none",
+    creditBalance: ctx.profile
+      ? Number(ctx.profile.credits_balance ?? 0)
+      : Number(fb?.creditsBalance ?? 0),
+    monthlyAllowance: ctx.profile
+      ? Number(ctx.profile.monthly_credit_allowance ?? 0)
+      : Number(fb?.monthlyAllowance ?? 0),
+    creditsUsedAllTime: Number(fb?.creditsUsedAllTime ?? 0),
+    creditsStreamedThisWeek: Number(fb?.creditsStreamedThisWeek ?? 0),
+    previousStreamCredits: Number(fb?.previousStreamCredits ?? 0),
+    previousStreamDurationSec: Number(fb?.previousStreamDurationSec ?? 0),
+    previousStreamAt: fb?.previousStreamAt ?? null,
   };
 
   if (!isSupabaseConfigured() || !ctx.profile) {
@@ -130,12 +138,7 @@ interface RecordUsageBody {
 
 export async function POST(req: NextRequest) {
   const ctx = await getGoldstreamSessionContext(req);
-  if (!ctx.signedIn || !ctx.profile) {
-    return NextResponse.json({ recorded: false }, { status: 200 });
-  }
-
-  const supabase = getSupabaseAdmin();
-  if (!supabase) {
+  if (!ctx.signedIn || !ctx.user?.clerkUserId) {
     return NextResponse.json({ recorded: false }, { status: 200 });
   }
 
@@ -154,42 +157,73 @@ export async function POST(req: NextRequest) {
   // Vidu S3-Editing consumes 1 credit per second
   const creditsUsed = durationSec;
   const nowIso = new Date().toISOString();
+  const supabase = isSupabaseConfigured() ? getSupabaseAdmin() : null;
 
-  const { data: sessionRow } = await supabase
-    .from("stream_sessions")
-    .upsert(
-      {
-        user_id: ctx.profile.id,
-        vidu_live_id: body.viduLiveId,
-        model: body.model || "vidu-s3",
-        output_mode: body.outputMode || "subject_and_bg",
-        resolution: body.resolution || "1080p",
-        status: "ended",
-        duration_seconds: durationSec,
-        credits_used: creditsUsed,
-        ended_at: nowIso,
-      },
-      { onConflict: "vidu_live_id" }
-    )
-    .select("id")
-    .maybeSingle();
-
-  await supabase.from("credit_ledger").insert({
-    user_id: ctx.profile.id,
-    session_id: sessionRow?.id ?? null,
-    delta_credits: -creditsUsed,
-    reason: "stream_usage",
-    notes: `Stream ${body.viduLiveId} (${durationSec}s)`,
-  });
-
-  const nextBalance = Math.max(
+  let nextBalance = Math.max(
     0,
-    Number(ctx.profile.credits_balance ?? 0) - creditsUsed
+    Number(ctx.profile?.credits_balance ?? ctx.fallbackBilling?.creditsBalance ?? 0) -
+      creditsUsed
   );
-  await supabase
-    .from("profiles")
-    .update({ credits_balance: nextBalance })
-    .eq("id", ctx.profile.id);
+
+  if (supabase && ctx.profile) {
+    const { data: sessionRow } = await supabase
+      .from("stream_sessions")
+      .upsert(
+        {
+          user_id: ctx.profile.id,
+          vidu_live_id: body.viduLiveId,
+          model: body.model || "vidu-s3",
+          output_mode: body.outputMode || "subject_and_bg",
+          resolution: body.resolution || "1080p",
+          status: "ended",
+          duration_seconds: durationSec,
+          credits_used: creditsUsed,
+          ended_at: nowIso,
+        },
+        { onConflict: "vidu_live_id" }
+      )
+      .select("id")
+      .maybeSingle();
+
+    await supabase.from("credit_ledger").insert({
+      user_id: ctx.profile.id,
+      session_id: sessionRow?.id ?? null,
+      delta_credits: -creditsUsed,
+      reason: "stream_usage",
+      notes: `Stream ${body.viduLiveId} (${durationSec}s)`,
+    });
+
+    await supabase
+      .from("profiles")
+      .update({ credits_balance: nextBalance })
+      .eq("id", ctx.profile.id);
+  }
+
+  // Keep Clerk publicMetadata usage/balance synced (especially if Supabase GRANTs are pending)
+  try {
+    const clerk = getGoldstreamClerkClient();
+    const clerkUser = await clerk.users.getUser(ctx.user.clerkUserId);
+    const pub = (clerkUser.publicMetadata ?? {}) as Record<string, unknown>;
+    const prevAllTime = Math.max(0, Number(pub.creditsUsedAllTime ?? 0) || 0);
+    const prevWeek = Math.max(0, Number(pub.creditsStreamedThisWeek ?? 0) || 0);
+    const prevMetaBalance = Math.max(0, Number(pub.creditsBalance ?? 0) || 0);
+    if (!ctx.profile) {
+      nextBalance = Math.max(0, prevMetaBalance - creditsUsed);
+    }
+    await clerk.users.updateUserMetadata(ctx.user.clerkUserId, {
+      publicMetadata: {
+        ...pub,
+        creditsBalance: nextBalance,
+        creditsUsedAllTime: prevAllTime + creditsUsed,
+        creditsStreamedThisWeek: prevWeek + creditsUsed,
+        previousStreamCredits: creditsUsed,
+        previousStreamDurationSec: durationSec,
+        previousStreamAt: nowIso,
+      },
+    });
+  } catch {
+    // Non-fatal if Clerk metadata sync fails
+  }
 
   return NextResponse.json({
     recorded: true,

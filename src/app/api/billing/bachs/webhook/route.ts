@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { getGoldstreamClerkClient } from "@/lib/auth";
 import { getSupabaseAdmin } from "@/lib/supabase";
 import { getBachsConfig, verifyBachsWebhookSignature } from "@/lib/bachs";
 import { getGoldstreamPricingTiers, type PlanId } from "@/lib/pricing";
@@ -52,72 +53,101 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ received: true, skipped: "missing_clerk_user_id" });
   }
 
-  const supabase = getSupabaseAdmin();
-  if (!supabase) {
-    return NextResponse.json(
-      { error: "Supabase admin client unavailable." },
-      { status: 500 }
-    );
-  }
-
   const { tiers } = await getGoldstreamPricingTiers();
   const tier = tiers.find((t) => t.id === planId) ?? tiers[0];
   const creditsToAdd = Number(metadata.credits) || tier.credits;
   const paymentRef = String(data.id || event.id || "");
+  let newBalance = creditsToAdd;
+  let credited = false;
 
-  const { data: profile } = await supabase
-    .from("profiles")
-    .select("id, credits_balance")
-    .eq("clerk_user_id", clerkUserId)
-    .maybeSingle();
-
-  if (!profile) {
-    return NextResponse.json({ received: true, skipped: "profile_not_found" });
-  }
-
-  // Idempotency check if paymentRef is present
-  if (paymentRef) {
-    const { data: existingLedger } = await supabase
-      .from("credit_ledger")
-      .select("id")
-      .eq("notes", `bachs:${paymentRef}`)
+  const supabase = getSupabaseAdmin();
+  if (supabase) {
+    const { data: profile } = await supabase
+      .from("profiles")
+      .select("id, credits_balance")
+      .eq("clerk_user_id", clerkUserId)
       .maybeSingle();
 
-    if (existingLedger) {
-      return NextResponse.json({ received: true, duplicate: true });
+    if (profile) {
+      if (paymentRef) {
+        const { data: existingLedger } = await supabase
+          .from("credit_ledger")
+          .select("id")
+          .eq("notes", `bachs:${paymentRef}`)
+          .maybeSingle();
+
+        if (existingLedger) {
+          return NextResponse.json({ received: true, duplicate: true });
+        }
+      }
+
+      const currentBalance = Number(profile.credits_balance ?? 0);
+      newBalance = currentBalance + creditsToAdd;
+
+      const { error: updErr } = await supabase
+        .from("profiles")
+        .update({
+          active_plan: tier.id,
+          monthly_credit_allowance: tier.credits,
+          credits_balance: newBalance,
+        })
+        .eq("id", profile.id);
+
+      if (!updErr) {
+        credited = true;
+        const periodEnd = new Date(
+          Date.now() + 30 * 24 * 60 * 60 * 1000
+        ).toISOString();
+
+        await supabase.from("subscriptions").insert({
+          user_id: profile.id,
+          tier: tier.id,
+          price_usd_cents: Math.round(tier.priceMonthly * 100),
+          credits_per_month: tier.credits,
+          status: "active",
+          external_subscription_id: paymentRef || null,
+          current_period_end: periodEnd,
+        });
+
+        await supabase.from("credit_ledger").insert({
+          user_id: profile.id,
+          delta_credits: creditsToAdd,
+          reason: "subscription_grant",
+          notes: paymentRef ? `bachs:${paymentRef}` : `Bachs checkout (${tier.id})`,
+        });
+      }
     }
   }
 
-  const currentBalance = Number(profile.credits_balance ?? 0);
-  const newBalance = currentBalance + creditsToAdd;
-
-  await supabase
-    .from("profiles")
-    .update({
-      active_plan: tier.id,
-      monthly_credit_allowance: tier.credits,
-      credits_balance: newBalance,
-    })
-    .eq("id", profile.id);
-
-  const periodEnd = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
-
-  await supabase.from("subscriptions").insert({
-    user_id: profile.id,
-    tier: tier.id,
-    price_usd_cents: Math.round(tier.priceMonthly * 100),
-    credits_per_month: tier.credits,
-    status: "active",
-    external_subscription_id: paymentRef || null,
-    current_period_end: periodEnd,
-  });
-
-  await supabase.from("credit_ledger").insert({
-    user_id: profile.id,
-    delta_credits: creditsToAdd,
-    reason: "subscription_grant",
-    notes: paymentRef ? `bachs:${paymentRef}` : `Bachs checkout (${tier.id})`,
-  });
+  // Keep Clerk metadata updated & prevent duplicate processing in Clerk fallback
+  try {
+    const clerk = getGoldstreamClerkClient();
+    const clerkUser = await clerk.users.getUser(clerkUserId);
+    const pub = (clerkUser.publicMetadata ?? {}) as Record<string, unknown>;
+    const processedRefs = Array.isArray(pub.processedPaymentRefs)
+      ? (pub.processedPaymentRefs as string[])
+      : [];
+    if (paymentRef && processedRefs.includes(paymentRef) && !credited) {
+      return NextResponse.json({ received: true, duplicate: true });
+    }
+    if (!credited) {
+      newBalance =
+        Math.max(0, Number(pub.creditsBalance ?? 0) || 0) + creditsToAdd;
+    }
+    await clerk.users.updateUserMetadata(clerkUserId, {
+      publicMetadata: {
+        ...pub,
+        activePlan: tier.id,
+        creditsBalance: newBalance,
+        monthlyAllowance: tier.credits,
+        processedPaymentRefs: paymentRef
+          ? [...processedRefs.slice(-24), paymentRef]
+          : processedRefs,
+      },
+    });
+  } catch {
+    // Non-fatal
+  }
 
   return NextResponse.json({
     received: true,

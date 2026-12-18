@@ -80,7 +80,11 @@ export function GoldstreamApp({
   const [customHost, setCustomHost] = useState(initialViduHost);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [creditBalance, setCreditBalance] = useState<number>(
-    Number(initialContext.profile?.credits_balance ?? 0)
+    Number(
+      initialContext.profile?.credits_balance ??
+        initialContext.fallbackBilling?.creditsBalance ??
+        0
+    )
   );
 
   const handleClerkClientSync = useCallback(
@@ -115,8 +119,11 @@ export function GoldstreamApp({
           setSignedIn(true);
           const adminFlag = Boolean(ctx?.isAdmin);
           setRealIsAdmin(adminFlag);
-          if (typeof ctx?.profile?.credits_balance === "number") {
-            setCreditBalance(ctx.profile.credits_balance);
+          const bal =
+            ctx?.profile?.credits_balance ??
+            ctx?.fallbackBilling?.creditsBalance;
+          if (typeof bal === "number") {
+            setCreditBalance(bal);
           }
           setActiveTab((prev) => {
             if (requestedTab && requestedTab !== "landing") return requestedTab;

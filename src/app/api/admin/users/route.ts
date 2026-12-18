@@ -19,7 +19,10 @@ export interface AdminUserItem {
   source: "supabase+clerk" | "clerk" | "supabase";
 }
 
-const PLAN_CREDITS: Record<"standard" | "premium" | "ultimate", { priceCents: number; credits: number }> = {
+const PLAN_CREDITS: Record<
+  "standard" | "premium" | "ultimate",
+  { priceCents: number; credits: number }
+> = {
   standard: { priceCents: 1500, credits: 700 },
   premium: { priceCents: 4900, credits: 3500 },
   ultimate: { priceCents: 15000, credits: 10000 },
@@ -70,11 +73,18 @@ export async function GET(req: NextRequest) {
           [u.firstName, u.lastName].filter(Boolean).join(" ") ||
           u.username ||
           null;
-        const metaRole = (u.publicMetadata as { role?: string } | undefined)?.role;
-        const role: "admin" | "user" = metaRole === "admin" ? "admin" : "user";
+        const pub = (u.publicMetadata ?? {}) as Record<string, unknown>;
+        const role: "admin" | "user" = pub.role === "admin" ? "admin" : "user";
 
         const sbRow = profileByClerkId.get(u.id);
         seenClerkIds.add(u.id);
+
+        const metaPlan =
+          typeof pub.activePlan === "string" &&
+          ["standard", "premium", "ultimate"].includes(pub.activePlan)
+            ? (pub.activePlan as AdminUserItem["activePlan"])
+            : "none";
+        const metaCredits = Math.max(0, Number(pub.creditsBalance ?? 0) || 0);
 
         users.push({
           id: sbRow ? String(sbRow.id) : u.id,
@@ -82,8 +92,12 @@ export async function GET(req: NextRequest) {
           email,
           fullName,
           role,
-          activePlan: (sbRow?.active_plan as AdminUserItem["activePlan"]) || "none",
-          creditsBalance: Number(sbRow?.credits_balance ?? 0),
+          activePlan: sbRow
+            ? (sbRow.active_plan as AdminUserItem["activePlan"]) || metaPlan
+            : metaPlan,
+          creditsBalance: sbRow
+            ? Number(sbRow.credits_balance ?? metaCredits)
+            : metaCredits,
           createdAt: new Date(u.createdAt).toISOString(),
           source: sbRow ? "supabase+clerk" : "clerk",
         });
@@ -91,7 +105,8 @@ export async function GET(req: NextRequest) {
     } catch (err) {
       return NextResponse.json(
         {
-          error: err instanceof Error ? err.message : "Failed to load Clerk users",
+          error:
+            err instanceof Error ? err.message : "Failed to load Clerk users",
         },
         { status: 500 }
       );
@@ -145,129 +160,16 @@ export async function PATCH(req: NextRequest) {
   }
 
   if (!body.clerkUserId) {
-    return NextResponse.json({ error: "clerkUserId is required" }, { status: 400 });
-  }
-
-  if (body.role && isClerkConfigured()) {
-    const client = getGoldstreamClerkClient();
-    await client.users.updateUserMetadata(body.clerkUserId, {
-      publicMetadata: { role: body.role },
-    });
-  }
-
-  const supabase = getSupabaseAdmin();
-  if (!supabase) {
-    if (body.plan || body.creditAction || typeof body.addCredits === "number") {
-      return NextResponse.json(
-        {
-          error:
-            "Supabase is not configured. Add NEXT_PUBLIC_SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY to fund or deduct credits.",
-        },
-        { status: 503 }
-      );
-    }
-    return NextResponse.json({ ok: true });
-  }
-
-  let { data: existing, error: fetchError } = await supabase
-    .from("profiles")
-    .select("*")
-    .eq("clerk_user_id", body.clerkUserId)
-    .maybeSingle();
-
-  if (fetchError) {
-    const missingTable =
-      fetchError.message.includes("profiles") ||
-      fetchError.message.toLowerCase().includes("does not exist");
     return NextResponse.json(
-      {
-        error: missingTable
-          ? "Supabase table 'profiles' was not found. Run supabase/schema.sql in Supabase SQL Editor first."
-          : fetchError.message,
-      },
-      { status: 500 }
+      { error: "clerkUserId is required" },
+      { status: 400 }
     );
   }
 
-  // Ensure a profile row exists in Supabase if the user signed up via Clerk
-  if (!existing && isClerkConfigured()) {
-    try {
-      const client = getGoldstreamClerkClient();
-      const clerkUser = await client.users.getUser(body.clerkUserId);
-      const email =
-        clerkUser.emailAddresses?.find(
-          (e) => e.id === clerkUser.primaryEmailAddressId
-        )?.emailAddress ||
-        clerkUser.emailAddresses?.[0]?.emailAddress ||
-        `${body.clerkUserId}@goldstream.local`;
-      const fullName =
-        [clerkUser.firstName, clerkUser.lastName].filter(Boolean).join(" ") ||
-        clerkUser.username ||
-        null;
-      const metaRole = (clerkUser.publicMetadata as { role?: string } | undefined)
-        ?.role;
-
-      const { data: created, error: createError } = await supabase
-        .from("profiles")
-        .upsert(
-          {
-            clerk_user_id: clerkUser.id,
-            email,
-            full_name: fullName,
-            avatar_url: clerkUser.imageUrl || null,
-            role: metaRole === "admin" ? "admin" : "user",
-          },
-          { onConflict: "clerk_user_id" }
-        )
-        .select("*")
-        .single();
-
-      if (createError) {
-        return NextResponse.json({ error: createError.message }, { status: 500 });
-      }
-      existing = created;
-    } catch (err) {
-      return NextResponse.json(
-        {
-          error:
-            err instanceof Error
-              ? err.message
-              : "Could not locate user profile in Clerk/Supabase",
-        },
-        { status: 404 }
-      );
-    }
-  }
-
-  if (!existing) {
-    return NextResponse.json(
-      { error: "User profile not found in Supabase." },
-      { status: 404 }
-    );
-  }
-
-  const updates: Record<string, unknown> = {};
-  if (body.role) updates.role = body.role;
-
-  const currentBalance = Number(existing.credits_balance ?? 0);
-  let nextBalance = currentBalance;
-  let deltaCredits = 0;
-  let ledgerReason: "subscription_grant" | "admin_adjustment" = "admin_adjustment";
+  // Validate requested credit delta before writing
+  let requestedDelta = 0;
   let ledgerNote = body.notes?.trim() || "Admin credit adjustment";
 
-  if (body.plan && ["standard", "premium", "ultimate"].includes(body.plan)) {
-    const { tiers } = await getGoldstreamPricingTiers();
-    const matchedTier = tiers.find((t) => t.id === body.plan);
-    const creditsForPlan = matchedTier?.credits ?? PLAN_CREDITS[body.plan].credits;
-    updates.active_plan = body.plan;
-    updates.monthly_credit_allowance = creditsForPlan;
-    nextBalance += creditsForPlan;
-    deltaCredits += creditsForPlan;
-    ledgerReason = "subscription_grant";
-    ledgerNote = `Admin assigned ${body.plan} plan (+${creditsForPlan} credits)`;
-  }
-
-  let requestedDelta = 0;
   if (body.creditAction === "fund" || body.creditAction === "deduct") {
     const amt = Math.trunc(Number(body.amount));
     if (!Number.isFinite(amt) || amt <= 0) {
@@ -282,7 +184,10 @@ export async function PATCH(req: NextRequest) {
       (body.creditAction === "fund"
         ? `Admin funded +${amt} credits`
         : `Admin deducted -${amt} credits`);
-  } else if (typeof body.addCredits === "number" && Number.isFinite(body.addCredits)) {
+  } else if (
+    typeof body.addCredits === "number" &&
+    Number.isFinite(body.addCredits)
+  ) {
     requestedDelta = Math.trunc(body.addCredits);
     ledgerNote =
       body.notes?.trim() ||
@@ -291,7 +196,157 @@ export async function PATCH(req: NextRequest) {
         : `Admin deducted ${requestedDelta} credits`);
   }
 
-  if (requestedDelta !== 0) {
+  let planCreditsToAdd = 0;
+  if (body.plan && ["standard", "premium", "ultimate"].includes(body.plan)) {
+    const { tiers } = await getGoldstreamPricingTiers();
+    const matchedTier = tiers.find((t) => t.id === body.plan);
+    planCreditsToAdd = matchedTier?.credits ?? PLAN_CREDITS[body.plan].credits;
+    ledgerNote = `Admin assigned ${body.plan} plan (+${planCreditsToAdd} credits)`;
+  }
+
+  // Fetch Clerk user so we can read/sync publicMetadata (role + fallback wallet)
+  const clerk = isClerkConfigured() ? getGoldstreamClerkClient() : null;
+  let clerkUser: Awaited<
+    ReturnType<ReturnType<typeof getGoldstreamClerkClient>["users"]["getUser"]>
+  > | null = null;
+  if (clerk) {
+    try {
+      clerkUser = await clerk.users.getUser(body.clerkUserId);
+    } catch {
+      clerkUser = null;
+    }
+  }
+
+  const clerkPub = ((clerkUser?.publicMetadata ?? {}) as Record<string, unknown>);
+  const clerkBalance = Math.max(0, Number(clerkPub.creditsBalance ?? 0) || 0);
+  const clerkPlan =
+    typeof clerkPub.activePlan === "string" &&
+    ["standard", "premium", "ultimate"].includes(clerkPub.activePlan)
+      ? clerkPub.activePlan
+      : "none";
+
+  // Try primary Supabase Postgres first
+  const supabase = getSupabaseAdmin();
+  let supabaseNotice: string | null = null;
+  let finalBalance = clerkBalance;
+  let finalPlan = body.plan ?? clerkPlan;
+  let finalAllowance = Number(clerkPub.monthlyAllowance ?? 0) || 0;
+  let finalDelta = 0;
+  let storageMode: "supabase" | "clerk_fallback" = "clerk_fallback";
+
+  if (supabase) {
+    const { data: initialExisting, error: fetchError } = await supabase
+      .from("profiles")
+      .select("*")
+      .eq("clerk_user_id", body.clerkUserId)
+      .maybeSingle();
+
+    let existing = initialExisting;
+
+    if (fetchError) {
+      supabaseNotice = fetchError.message;
+    } else if (!existing && clerkUser) {
+      const email =
+        clerkUser.emailAddresses?.find(
+          (e) => e.id === clerkUser.primaryEmailAddressId
+        )?.emailAddress ||
+        clerkUser.emailAddresses?.[0]?.emailAddress ||
+        `${body.clerkUserId}@goldstream.local`;
+      const fullName =
+        [clerkUser.firstName, clerkUser.lastName].filter(Boolean).join(" ") ||
+        clerkUser.username ||
+        null;
+      const metaRole = clerkPub.role === "admin" ? "admin" : "user";
+
+      const { data: created, error: createError } = await supabase
+        .from("profiles")
+        .upsert(
+          {
+            clerk_user_id: clerkUser.id,
+            email,
+            full_name: fullName,
+            avatar_url: clerkUser.imageUrl || null,
+            role: metaRole,
+            active_plan: clerkPlan,
+            credits_balance: clerkBalance,
+            monthly_credit_allowance: finalAllowance,
+          },
+          { onConflict: "clerk_user_id" }
+        )
+        .select("*")
+        .single();
+
+      if (createError) {
+        supabaseNotice = createError.message;
+      } else {
+        existing = created;
+      }
+    }
+
+    if (existing && !supabaseNotice) {
+      const sbBalance = Number(existing.credits_balance ?? 0);
+      let sbNextBalance = sbBalance + planCreditsToAdd;
+      if (requestedDelta < 0 && sbNextBalance + requestedDelta < 0) {
+        return NextResponse.json(
+          {
+            error: `Cannot deduct ${Math.abs(requestedDelta).toLocaleString()} credits because this account only has ${sbNextBalance.toLocaleString()} credits.`,
+          },
+          { status: 400 }
+        );
+      }
+      sbNextBalance += requestedDelta;
+      const sbTotalDelta = planCreditsToAdd + requestedDelta;
+
+      const updates: Record<string, unknown> = {};
+      if (body.role) updates.role = body.role;
+      if (body.plan) {
+        updates.active_plan = body.plan;
+        updates.monthly_credit_allowance = planCreditsToAdd;
+        finalAllowance = planCreditsToAdd;
+      }
+      if (sbTotalDelta !== 0 || body.plan) {
+        updates.credits_balance = sbNextBalance;
+      }
+
+      if (Object.keys(updates).length > 0) {
+        const { error: updateError } = await supabase
+          .from("profiles")
+          .update(updates)
+          .eq("id", existing.id);
+
+        if (updateError) {
+          supabaseNotice = updateError.message;
+        } else {
+          storageMode = "supabase";
+          finalBalance = sbNextBalance;
+          finalPlan = body.plan ?? String(existing.active_plan || "none");
+          finalDelta = sbTotalDelta;
+
+          if (sbTotalDelta !== 0) {
+            const { error: ledgerError } = await supabase
+              .from("credit_ledger")
+              .insert({
+                user_id: existing.id,
+                delta_credits: sbTotalDelta,
+                reason: body.plan ? "subscription_grant" : "admin_adjustment",
+                notes: ledgerNote,
+              });
+            if (ledgerError) {
+              supabaseNotice = ledgerError.message;
+            }
+          }
+        }
+      } else {
+        storageMode = "supabase";
+        finalBalance = sbBalance;
+        finalPlan = String(existing.active_plan || "none");
+      }
+    }
+  }
+
+  // Apply to Clerk metadata (either as fallback when Supabase isn't granted/created yet, or to keep synced)
+  if (storageMode === "clerk_fallback") {
+    let nextBalance = clerkBalance + planCreditsToAdd;
     if (requestedDelta < 0 && nextBalance + requestedDelta < 0) {
       return NextResponse.json(
         {
@@ -301,41 +356,33 @@ export async function PATCH(req: NextRequest) {
       );
     }
     nextBalance += requestedDelta;
-    deltaCredits += requestedDelta;
-  }
-
-  if (deltaCredits !== 0 || body.plan) {
-    updates.credits_balance = nextBalance;
-  }
-
-  if (Object.keys(updates).length > 0) {
-    const { error: updateError } = await supabase
-      .from("profiles")
-      .update(updates)
-      .eq("id", existing.id);
-
-    if (updateError) {
-      return NextResponse.json({ error: updateError.message }, { status: 500 });
+    finalBalance = nextBalance;
+    finalDelta = planCreditsToAdd + requestedDelta;
+    if (body.plan) {
+      finalPlan = body.plan;
+      finalAllowance = planCreditsToAdd;
     }
   }
 
-  if (deltaCredits !== 0) {
-    const { error: ledgerError } = await supabase.from("credit_ledger").insert({
-      user_id: existing.id,
-      delta_credits: deltaCredits,
-      reason: ledgerReason,
-      notes: ledgerNote,
+  if (clerk && clerkUser) {
+    await clerk.users.updateUserMetadata(body.clerkUserId, {
+      publicMetadata: {
+        ...clerkPub,
+        role: body.role ?? clerkPub.role ?? "user",
+        activePlan: finalPlan,
+        creditsBalance: finalBalance,
+        monthlyAllowance: finalAllowance,
+      },
     });
-    if (ledgerError) {
-      return NextResponse.json({ error: ledgerError.message }, { status: 500 });
-    }
   }
 
   return NextResponse.json({
     ok: true,
     clerkUserId: body.clerkUserId,
-    creditsBalance: nextBalance,
-    appliedDelta: deltaCredits,
-    activePlan: (updates.active_plan as string | undefined) ?? existing.active_plan,
+    creditsBalance: finalBalance,
+    appliedDelta: finalDelta,
+    activePlan: finalPlan,
+    storage: storageMode,
+    supabaseNotice,
   });
 }

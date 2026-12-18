@@ -14,6 +14,8 @@ import {
   Plus,
   Minus,
   Search,
+  Copy,
+  Check,
 } from "lucide-react";
 import type { AdminUserItem } from "@/app/api/admin/users/route";
 import { authFetch } from "@/lib/clerk-client-auth";
@@ -23,6 +25,12 @@ interface UsersSectionProps {
   onCreditsUpdated?: () => void;
   authReady?: boolean;
 }
+
+const SUPABASE_GRANT_FIX_SQL = `grant usage on schema public to postgres, anon, authenticated, service_role;
+grant all privileges on all tables in schema public to postgres, service_role;
+grant all privileges on all sequences in schema public to postgres, service_role;
+grant all privileges on all routines in schema public to postgres, service_role;
+alter default privileges in schema public grant all on tables to postgres, service_role;`;
 
 export function UsersSection({
   onPreviewUserView,
@@ -41,6 +49,7 @@ export function UsersSection({
   const [searchQuery, setSearchQuery] = useState("");
   const [creditAmounts, setCreditAmounts] = useState<Record<string, string>>({});
   const [creditNotes, setCreditNotes] = useState<Record<string, string>>({});
+  const [copiedSql, setCopiedSql] = useState(false);
 
   const loadUsers = useCallback(async () => {
     setLoading(true);
@@ -203,14 +212,40 @@ export function UsersSection({
       </div>
 
       {supabaseWarning && (
-        <div className="flex items-start gap-2.5 rounded-2xl border border-amber-500/30 bg-amber-500/10 p-4 text-xs text-amber-200">
-          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
-          <div>
-            <p className="font-semibold">Supabase SQL Schema Notice</p>
-            <p className="mt-0.5 text-amber-200/80">
-              Showing users from Clerk. Run <code>supabase/schema.sql</code> in your Supabase SQL Editor to store plans &amp; credits ({supabaseWarning}).
-            </p>
+        <div className="flex flex-col justify-between gap-3 rounded-2xl border border-amber-500/30 bg-amber-500/10 p-4 text-xs text-amber-200 sm:flex-row sm:items-center">
+          <div className="flex items-start gap-2.5">
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
+            <div>
+              <p className="font-semibold">
+                Supabase Permissions Pending (Clerk Fallback Active)
+              </p>
+              <p className="mt-0.5 text-amber-200/80">
+                Fund, Deduct, and Plan assignments work now via Clerk, while Supabase Postgres audit logs need table grants ({supabaseWarning}). Run the latest{" "}
+                <code>supabase/schema.sql</code> in Supabase SQL Editor to enable Postgres sync.
+              </p>
+            </div>
           </div>
+          <button
+            type="button"
+            onClick={() => {
+              void navigator.clipboard.writeText(SUPABASE_GRANT_FIX_SQL);
+              setCopiedSql(true);
+              setTimeout(() => setCopiedSql(false), 2000);
+            }}
+            className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-amber-400/40 bg-zinc-950/70 px-3 py-2 text-[11px] font-semibold text-amber-300 hover:bg-zinc-900"
+          >
+            {copiedSql ? (
+              <>
+                <Check className="h-3.5 w-3.5" />
+                Copied GRANT SQL
+              </>
+            ) : (
+              <>
+                <Copy className="h-3.5 w-3.5" />
+                Copy Fix SQL
+              </>
+            )}
+          </button>
         </div>
       )}
 

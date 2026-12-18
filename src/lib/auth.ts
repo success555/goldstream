@@ -28,6 +28,17 @@ export function isEmailAdmin(email: string | null | undefined): boolean {
   return list.includes(email.toLowerCase());
 }
 
+export interface FallbackBillingSnapshot {
+  activePlan: "none" | "standard" | "premium" | "ultimate";
+  creditsBalance: number;
+  monthlyAllowance: number;
+  creditsUsedAllTime: number;
+  creditsStreamedThisWeek: number;
+  previousStreamCredits: number;
+  previousStreamDurationSec: number;
+  previousStreamAt: string | null;
+}
+
 export interface GoldstreamSessionContext {
   clerkConfigured: boolean;
   signedIn: boolean;
@@ -39,6 +50,7 @@ export interface GoldstreamSessionContext {
     imageUrl: string | null;
   } | null;
   profile: ProfileRecord | null;
+  fallbackBilling?: FallbackBillingSnapshot;
 }
 
 export async function getGoldstreamSessionContext(
@@ -112,6 +124,16 @@ export async function getGoldstreamSessionContext(
   let metaRole: string | undefined = (
     sessionClaims?.metadata as { role?: string } | undefined
   )?.role;
+  let fallbackBilling: FallbackBillingSnapshot = {
+    activePlan: "none",
+    creditsBalance: 0,
+    monthlyAllowance: 0,
+    creditsUsedAllTime: 0,
+    creditsStreamedThisWeek: 0,
+    previousStreamCredits: 0,
+    previousStreamDurationSec: 0,
+    previousStreamAt: null,
+  };
 
   let user: Awaited<ReturnType<typeof currentUser>> = null;
   try {
@@ -140,9 +162,31 @@ export async function getGoldstreamSessionContext(
       user.username ||
       null;
     imageUrl = user.imageUrl ?? null;
-    metaRole =
-      (user.publicMetadata as { role?: string } | undefined)?.role ??
-      metaRole;
+    const pub = (user.publicMetadata ?? {}) as Record<string, unknown>;
+    metaRole = (typeof pub.role === "string" ? pub.role : undefined) ?? metaRole;
+    const planRaw = typeof pub.activePlan === "string" ? pub.activePlan : "none";
+    fallbackBilling = {
+      activePlan: ["standard", "premium", "ultimate"].includes(planRaw)
+        ? (planRaw as FallbackBillingSnapshot["activePlan"])
+        : "none",
+      creditsBalance: Math.max(0, Number(pub.creditsBalance ?? 0) || 0),
+      monthlyAllowance: Math.max(0, Number(pub.monthlyAllowance ?? 0) || 0),
+      creditsUsedAllTime: Math.max(0, Number(pub.creditsUsedAllTime ?? 0) || 0),
+      creditsStreamedThisWeek: Math.max(
+        0,
+        Number(pub.creditsStreamedThisWeek ?? 0) || 0
+      ),
+      previousStreamCredits: Math.max(
+        0,
+        Number(pub.previousStreamCredits ?? 0) || 0
+      ),
+      previousStreamDurationSec: Math.max(
+        0,
+        Number(pub.previousStreamDurationSec ?? 0) || 0
+      ),
+      previousStreamAt:
+        typeof pub.previousStreamAt === "string" ? pub.previousStreamAt : null,
+    };
   }
 
   const isAdmin = metaRole === "admin";
@@ -183,5 +227,6 @@ export async function getGoldstreamSessionContext(
       imageUrl,
     },
     profile,
+    fallbackBilling,
   };
 }

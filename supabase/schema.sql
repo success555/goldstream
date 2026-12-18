@@ -241,3 +241,19 @@ values
     '["10,000 credits / month (~166.7 mins live)", "1 credit = 1 second of live Vidu S3-Editing", "Live session usage & duration telemetry", "Priority studio configuration & WSS lab", "Desktop Virtual Camera compatible (OBS)"]'::jsonb
   )
 on conflict (id) do nothing;
+
+
+-- ----------------------------------------------------------------------------
+-- 11. Required Supabase Role Grants (Fixes 42501 permission denied for service_role)
+-- ----------------------------------------------------------------------------
+grant usage on schema public to postgres, anon, authenticated, service_role;
+grant all privileges on all tables in schema public to postgres, service_role;
+grant all privileges on all sequences in schema public to postgres, service_role;
+grant all privileges on all routines in schema public to postgres, service_role;
+
+grant select on public.pricing_plans to anon, authenticated;
+grant select on public.profiles, public.uploaded_assets, public.stream_sessions to authenticated;
+
+alter default privileges in schema public grant all on tables to postgres, service_role;
+alter default privileges in schema public grant all on sequences to postgres, service_role;
+alter default privileges in schema public grant all on routines to postgres, service_role;
