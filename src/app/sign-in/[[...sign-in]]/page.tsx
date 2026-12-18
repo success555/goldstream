@@ -56,7 +56,7 @@ export default async function SignInPage() {
             Continue directly to your Goldstream Dashboard.
           </p>
           <Link
-            href="/?tab=dashboard"
+            href="/dashboard"
             className="mt-5 inline-flex min-h-[42px] items-center justify-center rounded-xl bg-amber-500 px-5 py-2 text-xs font-semibold text-zinc-950"
           >
             Open Dashboard
@@ -77,7 +77,8 @@ export default async function SignInPage() {
               path="/sign-in"
               routing="path"
               signUpUrl="/sign-up"
-              forceRedirectUrl="/?tab=dashboard"
+              forceRedirectUrl="/dashboard"
+              fallbackRedirectUrl="/dashboard"
               appearance={GOLDSTREAM_CLERK_APPEARANCE}
             />
           </ClerkLoaded>

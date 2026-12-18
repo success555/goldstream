@@ -38,8 +38,10 @@ export default function RootLayout({
       <ClerkProvider
         signInUrl="/sign-in"
         signUpUrl="/sign-up"
-        signInForceRedirectUrl="/?tab=studio"
-        signUpForceRedirectUrl="/?tab=studio"
+        signInForceRedirectUrl="/dashboard"
+        signUpForceRedirectUrl="/dashboard"
+        signInFallbackRedirectUrl="/dashboard"
+        signUpFallbackRedirectUrl="/dashboard"
       >
         {body}
       </ClerkProvider>
