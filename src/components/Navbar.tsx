@@ -13,6 +13,7 @@ import {
   Activity,
   CreditCard,
   LogIn,
+  UserPlus,
   Shield,
 } from "lucide-react";
 import { VIDU_DOC_SOURCE } from "@/lib/vidu-docs";
@@ -148,13 +149,22 @@ export function Navbar({
                   <UserButton />
                 </div>
               ) : (
-                <Link
-                  href="/sign-in"
-                  className="inline-flex min-h-[38px] items-center gap-1.5 rounded-full bg-gradient-to-r from-amber-400 to-amber-500 px-3.5 py-1.5 text-xs font-semibold text-zinc-950 transition hover:brightness-105"
-                >
-                  <LogIn className="h-3.5 w-3.5" />
-                  Sign In
-                </Link>
+                <div className="flex items-center gap-2">
+                  <Link
+                    href="/sign-in"
+                    className="inline-flex min-h-[38px] items-center gap-1.5 rounded-full border border-white/15 bg-zinc-900 px-3.5 py-1.5 text-xs font-semibold text-white transition hover:border-amber-500/40 hover:bg-zinc-800"
+                  >
+                    <LogIn className="h-3.5 w-3.5 text-amber-400" />
+                    Sign In
+                  </Link>
+                  <Link
+                    href="/sign-up"
+                    className="inline-flex min-h-[38px] items-center gap-1.5 rounded-full bg-gradient-to-r from-amber-400 to-amber-500 px-3.5 py-1.5 text-xs font-semibold text-zinc-950 transition hover:brightness-105"
+                  >
+                    <UserPlus className="h-3.5 w-3.5" />
+                    Sign Up
+                  </Link>
+                </div>
               ))}
 
             {isAdmin && (
