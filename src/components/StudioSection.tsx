@@ -144,6 +144,7 @@ export function StudioSection({
   const [rtcJoined, setRtcJoined] = useState(false);
   const [remoteOutputActive, setRemoteOutputActive] = useState(false);
   const [releaseCameraTrigger, setReleaseCameraTrigger] = useState(0);
+  const [showAdminStreamControls, setShowAdminStreamControls] = useState(false);
   const [result, setResult] = useState<ProxyResult | null>(null);
   const [copied, setCopied] = useState(false);
   const [creditsSummary, setCreditsSummary] =
@@ -777,9 +778,17 @@ export function StudioSection({
             <span className="font-mono text-xs text-amber-300">
               {isAdmin ? "Vidu S3-Editing Stream" : "Stream Setup"}
             </span>
-            <span className="rounded-md bg-white/5 px-2 py-0.5 text-[11px] text-zinc-400">
-              Max 2 Ref Images
-            </span>
+            {isAdmin && (
+              <button
+                type="button"
+                onClick={() => setShowAdminStreamControls((prev) => !prev)}
+                className="rounded-md border border-white/10 bg-white/5 px-2.5 py-1 text-[11px] font-medium text-zinc-300 transition hover:border-amber-500/40 hover:text-amber-300"
+              >
+                {showAdminStreamControls
+                  ? "Hide Admin Controls"
+                  : "Admin Controls"}
+              </button>
+            )}
           </div>
 
           <CameraSourceInput
@@ -834,7 +843,7 @@ export function StudioSection({
             />
           )}
 
-          {isAdmin && (
+          {isAdmin && showAdminStreamControls && (
             <>
               <div className="grid grid-cols-2 gap-3">
                 <div>
