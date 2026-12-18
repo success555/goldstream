@@ -16,7 +16,11 @@ import {
   RefreshCw,
   ExternalLink,
   Tv,
+  Coins,
+  History,
+  CalendarClock,
 } from "lucide-react";
+import type { DashboardCreditsSummary } from "@/app/api/dashboard/credits/route";
 import {
   ImageUploadField,
   type UploadedImageValue,
@@ -125,11 +129,27 @@ export function StudioSection({
   const [sessionActive, setSessionActive] = useState(false);
   const [result, setResult] = useState<ProxyResult | null>(null);
   const [copied, setCopied] = useState(false);
+  const [creditsSummary, setCreditsSummary] =
+    useState<DashboardCreditsSummary | null>(null);
+  const sessionStartedAtRef = useRef<number | null>(null);
+
+  const loadCreditsSummary = async () => {
+    try {
+      const res = await fetch("/api/dashboard/credits", { cache: "no-store" });
+      if (res.ok) {
+        const data = (await res.json()) as DashboardCreditsSummary;
+        setCreditsSummary(data);
+      }
+    } catch {
+      // Keep default credits summary
+    }
+  };
 
   useEffect(() => {
     if (typeof window !== "undefined") {
       setOriginUrl(window.location.origin);
     }
+    void loadCreditsSummary();
   }, []);
 
   useEffect(() => {
@@ -307,6 +327,7 @@ export function StudioSection({
 
       if (res.ok && json.status >= 200 && json.status < 300) {
         setSessionActive(true);
+        sessionStartedAtRef.current = Date.now();
         const parsedSession = extractEditingSessionInfo(
           json.data,
           customHost || undefined
@@ -367,7 +388,25 @@ export function StudioSection({
     }
     if (editingSession) {
       void syncObsDisplayState(editingSession.liveId, false, editingSession);
+      if (!demoMode && sessionStartedAtRef.current) {
+        const elapsedSec = Math.max(
+          1,
+          Math.round((Date.now() - sessionStartedAtRef.current) / 1000)
+        );
+        void fetch("/api/dashboard/credits", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            viduLiveId: editingSession.liveId,
+            durationSeconds: elapsedSec,
+            model,
+            outputMode,
+            resolution,
+          }),
+        }).then(() => loadCreditsSummary());
+      }
     }
+    sessionStartedAtRef.current = null;
     setSessionActive(false);
     setWsAcked(false);
   };
@@ -411,6 +450,65 @@ export function StudioSection({
             POST /live/v1/streams
           </span>
         )}
+      </div>
+
+      {/* Credit Balance, All-Time Usage & Weekly Streamed Strip */}
+      <div className="grid gap-3 sm:grid-cols-3">
+        <div className="rounded-2xl border border-amber-500/25 bg-[#111216] p-4">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-medium text-zinc-400">
+              Credit Balance
+            </span>
+            <Coins className="h-4 w-4 text-amber-400" />
+          </div>
+          <p className="mt-2 font-mono text-2xl font-extrabold text-white">
+            {(creditsSummary?.creditBalance ?? 0).toLocaleString()}
+          </p>
+          <p className="mt-1 text-[11px] text-zinc-400">
+            Plan:{" "}
+            <span className="font-semibold capitalize text-amber-300">
+              {creditsSummary?.activePlan && creditsSummary.activePlan !== "none"
+                ? creditsSummary.activePlan
+                : "No active plan"}
+            </span>
+          </p>
+        </div>
+
+        <div className="rounded-2xl border border-white/10 bg-[#111216] p-4">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-medium text-zinc-400">
+              Credits Used (All Time)
+            </span>
+            <History className="h-4 w-4 text-sky-400" />
+          </div>
+          <p className="mt-2 font-mono text-2xl font-extrabold text-white">
+            {(creditsSummary?.creditsUsedAllTime ?? 0).toLocaleString()}
+          </p>
+          <p className="mt-1 text-[11px] text-zinc-400">
+            ~{((creditsSummary?.creditsUsedAllTime ?? 0) / 60).toFixed(1)} mins total streamed
+          </p>
+        </div>
+
+        <div className="rounded-2xl border border-white/10 bg-[#111216] p-4">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-medium text-zinc-400">
+              Streamed This Week
+            </span>
+            <CalendarClock className="h-4 w-4 text-emerald-400" />
+          </div>
+          <p className="mt-2 font-mono text-2xl font-extrabold text-white">
+            {(creditsSummary?.creditsStreamedThisWeek ?? 0).toLocaleString()}
+          </p>
+          <p className="mt-1 truncate text-[11px] text-zinc-400">
+            Previous stream:{" "}
+            <span className="font-mono font-semibold text-emerald-300">
+              {(creditsSummary?.previousStreamCredits ?? 0).toLocaleString()} credits
+            </span>
+            {creditsSummary?.previousStreamAt
+              ? ` (${new Date(creditsSummary.previousStreamAt).toLocaleDateString()})`
+              : ""}
+          </p>
+        </div>
       </div>
 
       {/* Mobile Pane Switcher */}
