@@ -6,7 +6,7 @@ import { createBachsCheckoutSession } from "@/lib/bachs";
 export const dynamic = "force-dynamic";
 
 export async function POST(req: NextRequest) {
-  const ctx = await getGoldstreamSessionContext();
+  const ctx = await getGoldstreamSessionContext(req);
   if (!ctx.signedIn || !ctx.user?.clerkUserId) {
     return NextResponse.json(
       { error: "Please sign in before checking out a plan." },

@@ -14,6 +14,7 @@ import { ApiDocsSection } from "@/components/ApiDocsSection";
 import { WebSocketLabSection } from "@/components/WebSocketLabSection";
 import { SettingsModal } from "@/components/SettingsModal";
 import { ClerkClientSync } from "@/components/ClerkClientSync";
+import { authFetch } from "@/lib/clerk-client-auth";
 import type { GoldstreamSessionContext } from "@/lib/auth";
 
 interface GoldstreamAppProps {
@@ -102,7 +103,7 @@ export function GoldstreamApp({
   );
 
   useEffect(() => {
-    fetch("/api/auth/me", { cache: "no-store" })
+    authFetch("/api/auth/me", { cache: "no-store" })
       .then((res) => res.json())
       .then((ctx) => {
         setClerkConfigured(Boolean(ctx?.clerkConfigured));
@@ -126,7 +127,7 @@ export function GoldstreamApp({
       })
       .catch(() => {});
 
-    fetch("/api/dashboard/credits", { cache: "no-store" })
+    authFetch("/api/dashboard/credits", { cache: "no-store" })
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
         if (data && typeof data.creditBalance === "number") {
@@ -147,7 +148,7 @@ export function GoldstreamApp({
         }
       })
       .catch(() => {});
-  }, [requestedTab, defaultSignedInTab]);
+  }, [requestedTab, defaultSignedInTab, clientAuthLoaded, signedIn]);
 
   const effectiveAdmin = realIsAdmin && !previewAsUser;
 
@@ -250,12 +251,13 @@ export function GoldstreamApp({
             )}
             {activeTab === "users" && effectiveAdmin && (
               <UsersSection
+                authReady={clientAuthLoaded}
                 onPreviewUserView={() => {
                   setPreviewAsUser(true);
                   setActiveTab("studio");
                 }}
                 onCreditsUpdated={() => {
-                  fetch("/api/dashboard/credits", { cache: "no-store" })
+                  authFetch("/api/dashboard/credits", { cache: "no-store" })
                     .then((res) => (res.ok ? res.json() : null))
                     .then((data) => {
                       if (data && typeof data.creditBalance === "number") {

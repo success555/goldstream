@@ -35,6 +35,7 @@ import {
   type ViduStreamSessionInfo,
 } from "@/lib/vidu-editing-client";
 import type { ObsSessionState } from "@/lib/obs-session-store";
+import { authFetch } from "@/lib/clerk-client-auth";
 
 type OutputMode = "subject_and_bg" | "subject_only" | "background_only";
 
@@ -137,7 +138,7 @@ export function StudioSection({
 
   const loadCreditsSummary = async () => {
     try {
-      const res = await fetch("/api/dashboard/credits", { cache: "no-store" });
+      const res = await authFetch("/api/dashboard/credits", { cache: "no-store" });
       if (res.ok) {
         const data = (await res.json()) as DashboardCreditsSummary;
         setCreditsSummary(data);
@@ -396,7 +397,7 @@ export function StudioSection({
           1,
           Math.round((Date.now() - sessionStartedAtRef.current) / 1000)
         );
-        void fetch("/api/dashboard/credits", {
+        void authFetch("/api/dashboard/credits", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({

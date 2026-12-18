@@ -1,4 +1,10 @@
-import { auth, currentUser } from "@clerk/nextjs/server";
+import { headers } from "next/headers";
+import {
+  auth,
+  createClerkClient,
+  currentUser,
+  verifyToken,
+} from "@clerk/nextjs/server";
 import { syncProfileToSupabase, type ProfileRecord } from "@/lib/supabase";
 import { sendGoldstreamEmail } from "@/lib/resend";
 
@@ -6,6 +12,11 @@ export function isClerkConfigured(): boolean {
   const pk = process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY?.trim() || "";
   const sk = process.env.CLERK_SECRET_KEY?.trim() || "";
   return /^pk_(test|live)_/.test(pk) && /^sk_(test|live)_/.test(sk);
+}
+
+export function getGoldstreamClerkClient() {
+  const secretKey = process.env.CLERK_SECRET_KEY?.trim() || "";
+  return createClerkClient({ secretKey });
 }
 
 export function isEmailAdmin(email: string | null | undefined): boolean {
@@ -30,7 +41,9 @@ export interface GoldstreamSessionContext {
   profile: ProfileRecord | null;
 }
 
-export async function getGoldstreamSessionContext(): Promise<GoldstreamSessionContext> {
+export async function getGoldstreamSessionContext(
+  req?: Request
+): Promise<GoldstreamSessionContext> {
   if (!isClerkConfigured()) {
     return {
       clerkConfigured: false,
@@ -43,18 +56,44 @@ export async function getGoldstreamSessionContext(): Promise<GoldstreamSessionCo
 
   let userId: string | null = null;
   let sessionClaims: Record<string, unknown> | null = null;
+
   try {
     const authRes = await auth();
     userId = authRes.userId;
-    sessionClaims = (authRes.sessionClaims as Record<string, unknown> | null) ?? null;
+    sessionClaims =
+      (authRes.sessionClaims as Record<string, unknown> | null) ?? null;
   } catch {
-    return {
-      clerkConfigured: true,
-      signedIn: false,
-      isAdmin: false,
-      user: null,
-      profile: null,
-    };
+    // Fall through to Bearer token verification
+  }
+
+  // Fallback: verify Authorization: Bearer <Clerk JWT> when cookie auth() is absent or stale
+  if (!userId) {
+    let authHeader = req?.headers.get("authorization") || null;
+    if (!authHeader) {
+      try {
+        const hdrs = await headers();
+        authHeader = hdrs.get("authorization");
+      } catch {
+        // headers() not available outside request scope
+      }
+    }
+
+    const match = authHeader?.match(/^Bearer\s+(.+)$/i);
+    const bearerToken = match?.[1]?.trim();
+    if (bearerToken) {
+      try {
+        const verified = await verifyToken(bearerToken, {
+          secretKey: process.env.CLERK_SECRET_KEY?.trim() || "",
+          clockSkewInMs: 60_000,
+        });
+        if (verified?.sub) {
+          userId = verified.sub;
+          sessionClaims = verified as unknown as Record<string, unknown>;
+        }
+      } catch {
+        // Invalid or expired token
+      }
+    }
   }
 
   if (!userId) {
@@ -75,7 +114,12 @@ export async function getGoldstreamSessionContext(): Promise<GoldstreamSessionCo
   )?.role;
 
   try {
-    const user = await currentUser();
+    let user = await currentUser();
+    if (!user) {
+      const client = getGoldstreamClerkClient();
+      user = await client.users.getUser(userId);
+    }
+
     if (user) {
       primaryEmail =
         user.emailAddresses?.find((e) => e.id === user.primaryEmailAddressId)
@@ -92,7 +136,7 @@ export async function getGoldstreamSessionContext(): Promise<GoldstreamSessionCo
         metaRole;
     }
   } catch {
-    // Keep signedIn: true even if currentUser() lookup fails transiently
+    // Keep signedIn: true even if Clerk backend lookup fails transiently
   }
 
   const isAdmin = metaRole === "admin";

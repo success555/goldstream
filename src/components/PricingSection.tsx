@@ -21,6 +21,7 @@ import {
   type PlanId,
   type PricingTier,
 } from "@/lib/pricing";
+import { authFetch } from "@/lib/clerk-client-auth";
 import type { AppTab } from "./Navbar";
 
 export type { PricingTier };
@@ -60,7 +61,7 @@ export function PricingSection({
   const [currency, setCurrency] = useState("USD");
 
   useEffect(() => {
-    fetch("/api/pricing", { cache: "no-store" })
+    authFetch("/api/pricing", { cache: "no-store" })
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
         if (data?.tiers && Array.isArray(data.tiers)) {
@@ -94,7 +95,7 @@ export function PricingSection({
 
     setCheckoutTierId(tier.id);
     try {
-      const res = await fetch("/api/billing/bachs/checkout", {
+      const res = await authFetch("/api/billing/bachs/checkout", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ planId: tier.id }),
@@ -146,7 +147,7 @@ export function PricingSection({
     setPricingFeedback(null);
 
     try {
-      const res = await fetch("/api/pricing", {
+      const res = await authFetch("/api/pricing", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ tiers: draftTiers }),

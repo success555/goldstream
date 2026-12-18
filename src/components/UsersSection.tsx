@@ -16,15 +16,18 @@ import {
   Search,
 } from "lucide-react";
 import type { AdminUserItem } from "@/app/api/admin/users/route";
+import { authFetch } from "@/lib/clerk-client-auth";
 
 interface UsersSectionProps {
   onPreviewUserView: () => void;
   onCreditsUpdated?: () => void;
+  authReady?: boolean;
 }
 
 export function UsersSection({
   onPreviewUserView,
   onCreditsUpdated,
+  authReady = true,
 }: UsersSectionProps) {
   const [users, setUsers] = useState<AdminUserItem[]>([]);
   const [loading, setLoading] = useState(true);
@@ -43,7 +46,7 @@ export function UsersSection({
     setLoading(true);
     setError(null);
     try {
-      const res = await fetch("/api/admin/users", { cache: "no-store" });
+      const res = await authFetch("/api/admin/users", { cache: "no-store" });
       const data = await res.json();
       if (!res.ok) {
         setError(data?.error || "Failed to load users");
@@ -59,8 +62,9 @@ export function UsersSection({
   }, []);
 
   useEffect(() => {
+    if (!authReady) return;
     void loadUsers();
-  }, [loadUsers]);
+  }, [loadUsers, authReady]);
 
   const handleAction = async (
     user: AdminUserItem,
@@ -75,7 +79,7 @@ export function UsersSection({
     setBusyId(user.clerkUserId);
     setActionFeedback(null);
     try {
-      const res = await fetch("/api/admin/users", {
+      const res = await authFetch("/api/admin/users", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ clerkUserId: user.clerkUserId, ...payload }),
@@ -239,7 +243,7 @@ export function UsersSection({
           <Loader2 className="mr-2 h-4 w-4 animate-spin text-amber-400" />
           Loading users...
         </div>
-      ) : filteredUsers.length === 0 ? (
+      ) : error ? null : filteredUsers.length === 0 ? (
         <div className="rounded-2xl border border-white/10 bg-[#111216] p-10 text-center">
           <p className="text-sm font-semibold text-white">No users found</p>
           <p className="mt-1 text-xs text-zinc-400">

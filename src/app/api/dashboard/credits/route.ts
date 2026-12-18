@@ -17,8 +17,8 @@ export interface DashboardCreditsSummary {
   previousStreamAt: string | null;
 }
 
-export async function GET() {
-  const ctx = await getGoldstreamSessionContext();
+export async function GET(req: NextRequest) {
+  const ctx = await getGoldstreamSessionContext(req);
   const base: DashboardCreditsSummary = {
     signedIn: ctx.signedIn,
     supabaseReady: false,
@@ -129,7 +129,7 @@ interface RecordUsageBody {
 }
 
 export async function POST(req: NextRequest) {
-  const ctx = await getGoldstreamSessionContext();
+  const ctx = await getGoldstreamSessionContext(req);
   if (!ctx.signedIn || !ctx.profile) {
     return NextResponse.json({ recorded: false }, { status: 200 });
   }

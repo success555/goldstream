@@ -9,8 +9,8 @@ import { getBachsConfig } from "@/lib/bachs";
 
 export const dynamic = "force-dynamic";
 
-export async function GET() {
-  const ctx = await getGoldstreamSessionContext();
+export async function GET(req: NextRequest) {
+  const ctx = await getGoldstreamSessionContext(req);
   const { tiers, source } = await getGoldstreamPricingTiers();
   const bachs = getBachsConfig();
 
@@ -28,7 +28,7 @@ export async function GET() {
 }
 
 export async function PUT(req: NextRequest) {
-  const ctx = await getGoldstreamSessionContext();
+  const ctx = await getGoldstreamSessionContext(req);
   if (!ctx.signedIn || !ctx.isAdmin) {
     return NextResponse.json(
       { error: "Only admins can update Goldstream pricing plans." },

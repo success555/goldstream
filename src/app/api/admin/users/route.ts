@@ -1,6 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
-import { clerkClient } from "@clerk/nextjs/server";
-import { getGoldstreamSessionContext, isClerkConfigured } from "@/lib/auth";
+import {
+  getGoldstreamClerkClient,
+  getGoldstreamSessionContext,
+  isClerkConfigured,
+} from "@/lib/auth";
 import { getSupabaseAdmin, isSupabaseConfigured } from "@/lib/supabase";
 import { getGoldstreamPricingTiers } from "@/lib/pricing";
 
@@ -22,8 +25,8 @@ const PLAN_CREDITS: Record<"standard" | "premium" | "ultimate", { priceCents: nu
   ultimate: { priceCents: 15000, credits: 10000 },
 };
 
-export async function GET() {
-  const ctx = await getGoldstreamSessionContext();
+export async function GET(req: NextRequest) {
+  const ctx = await getGoldstreamSessionContext(req);
   if (!ctx.signedIn || !ctx.isAdmin) {
     return NextResponse.json({ error: "Admin access required" }, { status: 403 });
   }
@@ -52,8 +55,11 @@ export async function GET() {
 
   if (isClerkConfigured()) {
     try {
-      const client = await clerkClient();
-      const clerkRes = await client.users.getUserList({ limit: 50 });
+      const client = getGoldstreamClerkClient();
+      const clerkRes = await client.users.getUserList({
+        limit: 100,
+        orderBy: "-created_at",
+      });
       for (const u of clerkRes.data) {
         const email =
           u.emailAddresses?.find((e) => e.id === u.primaryEmailAddressId)
@@ -126,7 +132,7 @@ interface PatchUserBody {
 }
 
 export async function PATCH(req: NextRequest) {
-  const ctx = await getGoldstreamSessionContext();
+  const ctx = await getGoldstreamSessionContext(req);
   if (!ctx.signedIn || !ctx.isAdmin) {
     return NextResponse.json({ error: "Admin access required" }, { status: 403 });
   }
@@ -143,7 +149,7 @@ export async function PATCH(req: NextRequest) {
   }
 
   if (body.role && isClerkConfigured()) {
-    const client = await clerkClient();
+    const client = getGoldstreamClerkClient();
     await client.users.updateUserMetadata(body.clerkUserId, {
       publicMetadata: { role: body.role },
     });
@@ -186,7 +192,7 @@ export async function PATCH(req: NextRequest) {
   // Ensure a profile row exists in Supabase if the user signed up via Clerk
   if (!existing && isClerkConfigured()) {
     try {
-      const client = await clerkClient();
+      const client = getGoldstreamClerkClient();
       const clerkUser = await client.users.getUser(body.clerkUserId);
       const email =
         clerkUser.emailAddresses?.find(
