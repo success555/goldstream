@@ -565,8 +565,8 @@ export function StudioSection({
               {(
                 [
                   { id: "subject_and_bg", label: "Both" },
-                  { id: "subject_only", label: "Subject Only" },
-                  { id: "background_only", label: "BG Only" },
+                  { id: "subject_only", label: "Image" },
+                  { id: "background_only", label: "Background" },
                 ] as const
               ).map((item) => (
                 <button
@@ -653,20 +653,20 @@ export function StudioSection({
                   </select>
                 </div>
               )}
+
+              <div>
+                <label className="mb-1 block text-xs font-medium text-zinc-300">
+                  Real-Time Translation Prompt
+                </label>
+                <textarea
+                  rows={3}
+                  value={prompt}
+                  onChange={(e) => setPrompt(e.target.value)}
+                  className="w-full rounded-xl border border-white/10 bg-zinc-950 px-3 py-2.5 text-sm text-white focus:border-amber-500/60 focus:outline-none"
+                />
+              </div>
             </>
           )}
-
-          <div>
-            <label className="mb-1 block text-xs font-medium text-zinc-300">
-              Real-Time Translation Prompt
-            </label>
-            <textarea
-              rows={3}
-              value={prompt}
-              onChange={(e) => setPrompt(e.target.value)}
-              className="w-full rounded-xl border border-white/10 bg-zinc-950 px-3 py-2.5 text-sm text-white focus:border-amber-500/60 focus:outline-none"
-            />
-          </div>
 
           {validationError && (
             <div className="flex items-start gap-2 rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-300">
