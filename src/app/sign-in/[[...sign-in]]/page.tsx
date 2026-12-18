@@ -1,7 +1,7 @@
 import React from "react";
 import Link from "next/link";
-import { SignIn } from "@clerk/nextjs";
-import { Activity, ArrowLeft } from "lucide-react";
+import { ClerkLoaded, ClerkLoading, SignedIn, SignedOut, SignIn } from "@clerk/nextjs";
+import { Activity, ArrowLeft, Loader2 } from "lucide-react";
 import { isClerkConfigured } from "@/lib/auth";
 import { GOLDSTREAM_CLERK_APPEARANCE } from "@/lib/clerk-theme";
 
@@ -30,13 +30,43 @@ export default function SignInPage() {
       </div>
 
       {clerkReady ? (
-        <SignIn
-          path="/sign-in"
-          routing="path"
-          signUpUrl="/sign-up"
-          forceRedirectUrl="/?tab=studio"
-          appearance={GOLDSTREAM_CLERK_APPEARANCE}
-        />
+        <>
+          <ClerkLoading>
+            <div className="flex w-full max-w-md flex-col items-center justify-center rounded-2xl border border-white/10 bg-[#111216] p-10 text-center shadow-2xl">
+              <Loader2 className="h-6 w-6 animate-spin text-amber-400" />
+              <p className="mt-3 text-xs font-medium text-zinc-300">
+                Loading Goldstream Sign-In...
+              </p>
+            </div>
+          </ClerkLoading>
+          <ClerkLoaded>
+            <SignedOut>
+              <SignIn
+                path="/sign-in"
+                routing="path"
+                signUpUrl="/sign-up"
+                forceRedirectUrl="/?tab=dashboard"
+                appearance={GOLDSTREAM_CLERK_APPEARANCE}
+              />
+            </SignedOut>
+            <SignedIn>
+              <div className="w-full max-w-md rounded-2xl border border-white/10 bg-[#111216] p-6 text-center shadow-2xl">
+                <h1 className="text-lg font-bold text-white">
+                  You&apos;re already signed in
+                </h1>
+                <p className="mt-1.5 text-xs text-zinc-400">
+                  Continue directly to your Goldstream Dashboard.
+                </p>
+                <Link
+                  href="/?tab=dashboard"
+                  className="mt-5 inline-flex min-h-[42px] items-center justify-center rounded-xl bg-amber-500 px-5 py-2 text-xs font-semibold text-zinc-950"
+                >
+                  Open Dashboard
+                </Link>
+              </div>
+            </SignedIn>
+          </ClerkLoaded>
+        </>
       ) : (
         <div className="w-full max-w-md rounded-2xl border border-white/10 bg-[#111216] p-6 text-center shadow-2xl">
           <h1 className="text-lg font-bold text-white">
@@ -49,7 +79,7 @@ export default function SignInPage() {
             redeploy.
           </p>
           <Link
-            href="/?tab=studio"
+            href="/?tab=dashboard"
             className="mt-5 inline-flex min-h-[42px] items-center justify-center rounded-xl bg-amber-500 px-5 py-2 text-xs font-semibold text-zinc-950"
           >
             Return to Goldstream
