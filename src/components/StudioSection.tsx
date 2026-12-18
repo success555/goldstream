@@ -34,6 +34,10 @@ import {
   extractEditingSessionInfo,
   type ViduStreamSessionInfo,
 } from "@/lib/vidu-editing-client";
+import {
+  connectAliRtcEditingStream,
+  type AliRtcSessionHandle,
+} from "@/lib/alirtc-client";
 import type { ObsSessionState } from "@/lib/obs-session-store";
 import { authFetch } from "@/lib/clerk-client-auth";
 
@@ -58,11 +62,11 @@ interface ProxyResult {
 
 const DEFAULT_PROMPTS: Record<OutputMode, string> = {
   subject_and_bg:
-    "Translate the live camera subject into the first uploaded character image and place them inside the second uploaded background image while preserving real-time pose and expressions.",
+    "Transform the person on camera into the person in <Image1> and place them inside the background from <Image2>, preserving all live camera poses, movements, activities, facial expressions, and hand gestures in real time.",
   subject_only:
-    "Translate the live camera subject seamlessly into the uploaded target character image while preserving real-time pose and expressions.",
+    "Transform the person on camera into the person in <Image1>, preserving all live camera poses, movements, activities, facial expressions, and hand gestures in real time.",
   background_only:
-    "Replace only the background behind the person on camera with the uploaded background image while keeping the person's real appearance unchanged.",
+    "Replace only the background behind the person on camera with <Image1> while keeping the person's real face, body, and live camera movements natural.",
 };
 
 function redactDataUrisForDisplay(obj: unknown): unknown {
@@ -122,14 +126,24 @@ export function StudioSection({
   const [copiedObs, setCopiedObs] = useState(false);
 
   const sourceStageVideoRef = useRef<HTMLVideoElement | null>(null);
+  const outputVideoRef = useRef<HTMLVideoElement | null>(null);
   const socketHandleRef = useRef<{
-    sendConfigUpdate: (nextPrompt: string, referenceImages: string[]) => void;
+    sendConfigUpdate: (
+      nextPrompt: string,
+      images: string[],
+      nextModel?: "vidu-s3" | "vidu-s2"
+    ) => void;
     close: () => void;
   } | null>(null);
+  const aliRtcHandleRef = useRef<AliRtcSessionHandle | null>(null);
+  const obsPeerRef = useRef<RTCPeerConnection | null>(null);
 
   const [validationError, setValidationError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [sessionActive, setSessionActive] = useState(false);
+  const [rtcJoined, setRtcJoined] = useState(false);
+  const [remoteOutputActive, setRemoteOutputActive] = useState(false);
+  const [releaseCameraTrigger, setReleaseCameraTrigger] = useState(0);
   const [result, setResult] = useState<ProxyResult | null>(null);
   const [copied, setCopied] = useState(false);
   const [creditsSummary, setCreditsSummary] =
@@ -157,16 +171,118 @@ export function StudioSection({
   }, []);
 
   useEffect(() => {
-    if (sourceStageVideoRef.current) {
+    if (sourceStageVideoRef.current && !rtcJoined) {
       sourceStageVideoRef.current.srcObject = cameraState.stream ?? null;
     }
-  }, [cameraState.stream, mobilePane]);
+  }, [cameraState.stream, mobilePane, rtcJoined]);
 
   useEffect(() => {
     return () => {
       socketHandleRef.current?.close();
+      void aliRtcHandleRef.current?.disconnect();
+      obsPeerRef.current?.close();
     };
   }, []);
+
+  // Relay live transformed video stream to /obs/[liveId] via WebRTC when requested
+  useEffect(() => {
+    if (!sessionActive || !remoteOutputActive || !editingSession?.liveId) return;
+    const liveId = editingSession.liveId;
+    let cancelled = false;
+    let creatingOffer = false;
+
+    const getCaptureStream = (): MediaStream | null => {
+      const videoEl = outputVideoRef.current as
+        | (HTMLVideoElement & {
+            captureStream?: () => MediaStream;
+            mozCaptureStream?: () => MediaStream;
+          })
+        | null;
+      if (!videoEl) return null;
+      if (videoEl.srcObject instanceof MediaStream) {
+        return videoEl.srcObject;
+      }
+      if (typeof videoEl.captureStream === "function") {
+        return videoEl.captureStream();
+      }
+      if (typeof videoEl.mozCaptureStream === "function") {
+        return videoEl.mozCaptureStream();
+      }
+      return null;
+    };
+
+    const pollObsSignals = async () => {
+      try {
+        const res = await fetch(`/api/vidu/obs/${encodeURIComponent(liveId)}`, {
+          cache: "no-store",
+        });
+        if (!res.ok || cancelled) return;
+        const obsState = (await res.json()) as ObsSessionState;
+
+        if (obsState.obsNeedsOffer && !creatingOffer) {
+          const stream = getCaptureStream();
+          if (!stream) return;
+          creatingOffer = true;
+          try {
+            obsPeerRef.current?.close();
+            const pc = new RTCPeerConnection({
+              iceServers: [{ urls: "stun:stun.l.google.com:19302" }],
+            });
+            obsPeerRef.current = pc;
+            for (const track of stream.getTracks()) {
+              pc.addTrack(track, stream);
+            }
+            const offer = await pc.createOffer();
+            await pc.setLocalDescription(offer);
+            await new Promise<void>((resolve) => {
+              if (pc.iceGatheringState === "complete") return resolve();
+              const timer = setTimeout(resolve, 1500);
+              pc.addEventListener(
+                "icegatheringstatechange",
+                () => {
+                  if (pc.iceGatheringState === "complete") {
+                    clearTimeout(timer);
+                    resolve();
+                  }
+                },
+                { once: true }
+              );
+            });
+            if (pc.localDescription?.sdp && !cancelled) {
+              await fetch(`/api/vidu/obs/${encodeURIComponent(liveId)}`, {
+                method: "PUT",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                  obsOfferSdp: pc.localDescription.sdp,
+                  obsAnswerSdp: null,
+                  obsNeedsOffer: false,
+                }),
+              });
+            }
+          } finally {
+            creatingOffer = false;
+          }
+        } else if (
+          obsState.obsAnswerSdp &&
+          obsPeerRef.current &&
+          obsPeerRef.current.signalingState === "have-local-offer"
+        ) {
+          await obsPeerRef.current.setRemoteDescription({
+            type: "answer",
+            sdp: obsState.obsAnswerSdp,
+          });
+        }
+      } catch {
+        // Ignore transient OBS relay polling failures
+      }
+    };
+
+    const timer = setInterval(pollObsSignals, 1400);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [sessionActive, remoteOutputActive, editingSession?.liveId]);
 
   const syncSupabaseAsset = async (
     assetType: "subject" | "background",
@@ -268,19 +384,26 @@ export function StudioSection({
   };
 
   const buildRequestBody = () => {
-    const payload: Record<string, unknown> = {
-      model,
-      prompt,
-      reference_images: getActiveReferenceImages(),
-      managed_rtc: {},
-      resolution,
-    };
-
+    const activeImages = getActiveReferenceImages();
     if (model === "vidu-s2") {
-      payload.editing_type = editType;
+      return {
+        model: "vidu-s2",
+        editing_type: editType,
+        image_url: activeImages[0] ?? "",
+        prompt,
+        managed_rtc: { provider: "artc" },
+        resolution,
+      };
     }
 
-    return payload;
+    return {
+      model: "vidu-s3",
+      prompt,
+      images: activeImages,
+      enhance: true,
+      managed_rtc: { provider: "artc" },
+      resolution: resolution === "540p" ? "720p" : resolution,
+    };
   };
 
   const handleDispatch = async () => {
@@ -307,7 +430,20 @@ export function StudioSection({
       socketHandleRef.current.close();
       socketHandleRef.current = null;
     }
+    if (aliRtcHandleRef.current) {
+      await aliRtcHandleRef.current.disconnect();
+      aliRtcHandleRef.current = null;
+    }
+    if (obsPeerRef.current) {
+      obsPeerRef.current.close();
+      obsPeerRef.current = null;
+    }
+    if (outputVideoRef.current) {
+      outputVideoRef.current.srcObject = null;
+    }
     setWsAcked(false);
+    setRtcJoined(false);
+    setRemoteOutputActive(false);
     setWsLogs([]);
 
     setIsLoading(true);
@@ -344,9 +480,80 @@ export function StudioSection({
             demoMode,
             {
               onLog: appendWsLog,
-              onAckSuccess: () => setWsAcked(true),
+              onAckSuccess: () => {
+                setWsAcked(true);
+                if (demoMode) {
+                  if (outputVideoRef.current && cameraState.stream) {
+                    outputVideoRef.current.srcObject = cameraState.stream;
+                    void outputVideoRef.current.play().catch(() => {});
+                    setRemoteOutputActive(true);
+                  }
+                  return;
+                }
+
+                if (!parsedSession.rtc) {
+                  setValidationError(
+                    "Vidu session did not include RTC room credentials. Please try again."
+                  );
+                  return;
+                }
+
+                // Release browser preview lock before AliRTC opens the device camera
+                setReleaseCameraTrigger((prev) => prev + 1);
+                setTimeout(() => {
+                  if (!parsedSession.rtc) return;
+                  void connectAliRtcEditingStream({
+                    rtc: parsedSession.rtc,
+                    renderUid: parsedSession.renderUid,
+                    localVideoEl: sourceStageVideoRef.current,
+                    remoteVideoEl: outputVideoRef.current,
+                    publishAudio: cameraState.micEnabled,
+                    onLog: appendWsLog,
+                    onJoined: () => setRtcJoined(true),
+                    onRemoteVideoActive: () => {
+                      setRemoteOutputActive(true);
+                    },
+                    onRemoteVideoEnded: () => {
+                      setRemoteOutputActive(false);
+                    },
+                    onDisconnected: (reason) => {
+                      appendWsLog(`RTC disconnected: ${reason}`);
+                      setRtcJoined(false);
+                      setRemoteOutputActive(false);
+                    },
+                  })
+                    .then((handle) => {
+                      aliRtcHandleRef.current = handle;
+                    })
+                    .catch((rtcErr) => {
+                      const msg =
+                        rtcErr instanceof Error
+                          ? rtcErr.message
+                          : "Failed to publish camera to Vidu AliRTC.";
+                      appendWsLog(`RTC error: ${msg}`);
+                      setValidationError(msg);
+                    });
+                }, 150);
+              },
+              onHangup: (reason) => {
+                void aliRtcHandleRef.current?.disconnect();
+                aliRtcHandleRef.current = null;
+                setSessionActive(false);
+                setWsAcked(false);
+                setRtcJoined(false);
+                setRemoteOutputActive(false);
+                if (reason && reason !== "user_hangup") {
+                  setValidationError(
+                    `Live stream ended (${reason}). Verify your camera is enabled and target image is valid, then try again.`
+                  );
+                }
+              },
               onError: (errMsg) => appendWsLog(`Error: ${errMsg}`),
-              onClose: () => setWsAcked(false),
+              onClose: () => {
+                setWsAcked(false);
+                setRtcJoined(false);
+                setRemoteOutputActive(false);
+              },
             }
           );
         }
@@ -381,7 +588,11 @@ export function StudioSection({
 
   const handlePushLiveTargetUpdate = () => {
     if (!socketHandleRef.current || !editingSession) return;
-    socketHandleRef.current.sendConfigUpdate(prompt, getActiveReferenceImages());
+    socketHandleRef.current.sendConfigUpdate(
+      prompt,
+      getActiveReferenceImages(),
+      model
+    );
     void syncObsDisplayState(editingSession.liveId, true, editingSession);
   };
 
@@ -389,6 +600,17 @@ export function StudioSection({
     if (socketHandleRef.current) {
       socketHandleRef.current.close();
       socketHandleRef.current = null;
+    }
+    if (aliRtcHandleRef.current) {
+      void aliRtcHandleRef.current.disconnect();
+      aliRtcHandleRef.current = null;
+    }
+    if (obsPeerRef.current) {
+      obsPeerRef.current.close();
+      obsPeerRef.current = null;
+    }
+    if (outputVideoRef.current) {
+      outputVideoRef.current.srcObject = null;
     }
     if (editingSession) {
       void syncObsDisplayState(editingSession.liveId, false, editingSession);
@@ -413,6 +635,8 @@ export function StudioSection({
     sessionStartedAtRef.current = null;
     setSessionActive(false);
     setWsAcked(false);
+    setRtcJoined(false);
+    setRemoteOutputActive(false);
   };
 
   const handleCopyJson = async () => {
@@ -558,7 +782,10 @@ export function StudioSection({
             </span>
           </div>
 
-          <CameraSourceInput onStreamChange={setCameraState} />
+          <CameraSourceInput
+            onStreamChange={setCameraState}
+            releaseTrigger={releaseCameraTrigger}
+          />
 
           {/* Output Mode Pills */}
           <div>
@@ -773,10 +1000,12 @@ export function StudioSection({
                     </span>
                     <span
                       className={`font-mono text-[10px] ${
-                        cameraState.active ? "text-emerald-300" : "text-zinc-500"
+                        cameraState.active || rtcJoined
+                          ? "text-emerald-300"
+                          : "text-zinc-500"
                       }`}
                     >
-                      {cameraState.active ? "ACTIVE" : "OFF"}
+                      {rtcJoined ? "LIVE RTC" : cameraState.active ? "ACTIVE" : "OFF"}
                     </span>
                   </div>
                   <div className="relative flex aspect-video items-center justify-center bg-black">
@@ -786,73 +1015,83 @@ export function StudioSection({
                       playsInline
                       muted
                       className={`h-full w-full object-cover ${
-                        cameraState.active ? "block" : "hidden"
+                        cameraState.active || rtcJoined ? "block" : "hidden"
                       }`}
                     />
-                    {!cameraState.active && (
+                    {!cameraState.active && !rtcJoined && (
                       <p className="px-4 text-center text-xs text-zinc-500">
-                        Click &ldquo;Enable Camera&rdquo; to stream from your device&apos;s default camera.
+                        Click &ldquo;Enable Camera&rdquo; to preview your default camera before streaming.
                       </p>
                     )}
                   </div>
                 </div>
 
-                {/* Output Translated to Uploaded Subject + Background */}
+                {/* Output: Real-Time Transformed Video Feed */}
                 <div className="relative overflow-hidden rounded-xl border border-amber-500/30 bg-[#0d0e13]">
                   <div className="flex items-center justify-between border-b border-white/10 px-3 py-1.5 text-[11px]">
                     <span className="flex items-center gap-1.5 font-semibold text-amber-300">
                       <Wand2 className="h-3.5 w-3.5" />
-                      Output: Target + Background
+                      Output: Live Transformed Video
                     </span>
                     <span className="font-mono text-[10px] text-emerald-300">
-                      {wsAcked ? "WSS READY" : sessionActive ? "INIT..." : "STANDBY"}
+                      {remoteOutputActive
+                        ? demoMode
+                          ? "DEMO VIDEO"
+                          : "LIVE VIDEO"
+                        : rtcJoined
+                        ? "RENDERING..."
+                        : wsAcked
+                        ? "JOINING RTC..."
+                        : sessionActive
+                        ? "INIT..."
+                        : "STANDBY"}
                     </span>
                   </div>
-                  <div className="relative flex aspect-video flex-col items-center justify-center overflow-hidden bg-gradient-to-br from-zinc-950 via-[#15131f] to-zinc-950 p-3 text-center">
-                    {backgroundImage && outputMode !== "subject_only" && (
-                      <img
-                        src={backgroundImage.dataUri}
-                        alt="Output background preview"
-                        className={`absolute inset-0 h-full w-full object-cover transition-opacity ${
-                          sessionActive ? "opacity-90" : "opacity-45"
-                        }`}
-                      />
-                    )}
-                    {targetImage && outputMode !== "background_only" && (
-                      <img
-                        src={targetImage.dataUri}
-                        alt="Target subject preview"
-                        className={`relative z-10 h-20 w-20 rounded-xl border border-amber-400/60 object-cover shadow-xl transition-opacity ${
-                          sessionActive ? "opacity-95" : "opacity-75"
-                        }`}
-                      />
-                    )}
-                    <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/80 via-black/25 to-black/30" />
+                  <div className="relative flex aspect-video flex-col items-center justify-center overflow-hidden bg-black text-center">
+                    <video
+                      ref={outputVideoRef}
+                      autoPlay
+                      playsInline
+                      muted={demoMode}
+                      className={`h-full w-full object-cover ${
+                        remoteOutputActive ? "block" : "hidden"
+                      }`}
+                    />
 
-                    <div className="relative z-10 mt-2 space-y-1">
-                      {sessionActive && editingSession ? (
-                        <>
-                          <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/20 px-2.5 py-0.5 font-mono text-[10px] font-semibold text-emerald-300">
-                            <ArrowRight className="h-3 w-3" />
-                            {model}
-                          </span>
-                          <p className="font-mono text-[11px] text-white">
-                            live_id: {editingSession.liveId}
-                          </p>
-                          {editingSession.rtc?.render_uid && (
-                            <p className="font-mono text-[10px] text-amber-300">
-                              render_uid: {editingSession.rtc.render_uid}
+                    {!remoteOutputActive && (
+                      <div className="relative z-10 flex flex-col items-center justify-center px-4">
+                        {sessionActive ? (
+                          <>
+                            <Loader2 className="h-6 w-6 animate-spin text-amber-400" />
+                            <p className="mt-2.5 text-xs font-semibold text-white">
+                              {rtcJoined
+                                ? "Publishing camera — waiting for live transformed video..."
+                                : wsAcked
+                                ? "Connecting camera to Vidu live stream..."
+                                : "Initializing live transform session..."}
                             </p>
-                          )}
-                        </>
-                      ) : (
-                        <p className="text-xs text-zinc-200">
-                          {targetImage || backgroundImage
-                            ? "Assets loaded. Click Start Live Transform."
-                            : "Upload a subject and/or background image."}
-                        </p>
-                      )}
-                    </div>
+                            {isAdmin && editingSession?.renderUid && (
+                              <p className="mt-1 font-mono text-[10px] text-amber-300">
+                                render_uid: {editingSession.renderUid}
+                              </p>
+                            )}
+                          </>
+                        ) : (
+                          <>
+                            <p className="text-xs font-medium text-zinc-200">
+                              {targetImage || backgroundImage
+                                ? "Target loaded. Click Start Live Transform to stream live camera video as this character."
+                                : "Upload a target image and/or background to begin."}
+                            </p>
+                            {(targetImage || backgroundImage) && (
+                              <p className="mt-1.5 text-[11px] text-zinc-400">
+                                Output will display live video copying your camera movements &amp; expressions.
+                              </p>
+                            )}
+                          </>
+                        )}
+                      </div>
+                    )}
                   </div>
                 </div>
               </div>

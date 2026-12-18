@@ -20,9 +20,13 @@ export interface CameraStreamState {
 
 interface CameraSourceInputProps {
   onStreamChange: (state: CameraStreamState) => void;
+  releaseTrigger?: number;
 }
 
-export function CameraSourceInput({ onStreamChange }: CameraSourceInputProps) {
+export function CameraSourceInput({
+  onStreamChange,
+  releaseTrigger = 0,
+}: CameraSourceInputProps) {
   const [active, setActive] = useState(false);
   const [facingMode, setFacingMode] = useState<"user" | "environment">("user");
   const [micEnabled, setMicEnabled] = useState(true);
@@ -50,6 +54,13 @@ export function CameraSourceInput({ onStreamChange }: CameraSourceInputProps) {
       micEnabled,
     });
   };
+
+  useEffect(() => {
+    if (releaseTrigger > 0) {
+      stopCamera();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [releaseTrigger]);
 
   useEffect(() => {
     return () => {

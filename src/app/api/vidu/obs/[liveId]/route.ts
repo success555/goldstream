@@ -43,6 +43,9 @@ export async function PUT(
         wsUrl: body.wsUrl,
         clientSecret: body.clientSecret,
         rtc: body.rtc,
+        obsOfferSdp: body.obsOfferSdp ?? null,
+        obsAnswerSdp: body.obsAnswerSdp ?? null,
+        obsNeedsOffer: body.obsNeedsOffer ?? false,
         updatedAt: new Date().toISOString(),
       });
       return NextResponse.json(created);

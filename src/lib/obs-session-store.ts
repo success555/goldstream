@@ -18,6 +18,9 @@ export interface ObsSessionState {
     render_uid?: string;
     token?: string;
   };
+  obsOfferSdp?: string | null;
+  obsAnswerSdp?: string | null;
+  obsNeedsOffer?: boolean;
   updatedAt: string;
 }
 
