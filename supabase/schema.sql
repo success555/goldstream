@@ -178,3 +178,66 @@ values
   ('goldstream-subjects', 'goldstream-subjects', false),
   ('goldstream-backgrounds', 'goldstream-backgrounds', false)
 on conflict (id) do nothing;
+
+
+-- ----------------------------------------------------------------------------
+-- 10. Dynamic Pricing Plans (Editable by Admin Only)
+-- ----------------------------------------------------------------------------
+create table if not exists public.pricing_plans (
+  id text primary key check (id in ('standard', 'premium', 'ultimate')),
+  sort_order integer not null default 0,
+  name text not null,
+  price_monthly numeric(10, 2) not null,
+  credits integer not null,
+  popular boolean not null default false,
+  tagline text not null,
+  features jsonb not null default '[]'::jsonb,
+  bachs_product_id text,
+  updated_at timestamptz not null default now()
+);
+
+drop trigger if exists trg_pricing_plans_updated_at on public.pricing_plans;
+create trigger trg_pricing_plans_updated_at
+before update on public.pricing_plans
+for each row execute function public.set_updated_at();
+
+alter table public.pricing_plans enable row level security;
+
+drop policy if exists "Anyone can view pricing plans" on public.pricing_plans;
+create policy "Anyone can view pricing plans"
+  on public.pricing_plans for select
+  using (true);
+
+insert into public.pricing_plans (id, sort_order, name, price_monthly, credits, popular, tagline, features)
+values
+  (
+    'standard',
+    1,
+    'Standard',
+    15.00,
+    700,
+    false,
+    'For creators starting with live camera-to-image transformation.',
+    '["700 credits / month (~11.7 mins live)", "1 credit = 1 second of live Vidu S3-Editing", "Device default camera & mic capture", "Up to 1080p real-time stream output", "Desktop Virtual Camera compatible (OBS)"]'::jsonb
+  ),
+  (
+    'premium',
+    2,
+    'Premium',
+    49.00,
+    3500,
+    true,
+    'Balanced monthly allowance for regular live streams and calls.',
+    '["3,500 credits / month (~58.3 mins live)", "1 credit = 1 second of live Vidu S3-Editing", "Zero-downtime target image & prompt swaps", "Full WebSocket control & API Docs access", "Desktop Virtual Camera compatible (OBS)"]'::jsonb
+  ),
+  (
+    'ultimate',
+    3,
+    'Ultimate',
+    150.00,
+    10000,
+    false,
+    'High-volume monthly capacity for heavy daily broadcasting.',
+    '["10,000 credits / month (~166.7 mins live)", "1 credit = 1 second of live Vidu S3-Editing", "Live session usage & duration telemetry", "Priority studio configuration & WSS lab", "Desktop Virtual Camera compatible (OBS)"]'::jsonb
+  )
+on conflict (id) do nothing;

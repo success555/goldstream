@@ -1,6 +1,6 @@
 "use client";
 
-import React from "react";
+import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import {
   ArrowRight,
@@ -67,6 +67,19 @@ const HIGHLIGHTS = [
 ];
 
 export function LandingPageSection({ onViewPricing }: LandingPageSectionProps) {
+  const [tiers, setTiers] = useState(GOLDSTREAM_TIERS);
+
+  useEffect(() => {
+    fetch("/api/pricing", { cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (data?.tiers && Array.isArray(data.tiers)) {
+          setTiers(data.tiers);
+        }
+      })
+      .catch(() => {});
+  }, []);
+
   return (
     <div className="space-y-14 pb-14">
       {/* Hero Section */}
@@ -268,7 +281,7 @@ export function LandingPageSection({ onViewPricing }: LandingPageSectionProps) {
         </div>
 
         <div className="grid gap-5 md:grid-cols-3">
-          {GOLDSTREAM_TIERS.map((tier) => (
+          {tiers.map((tier) => (
             <div
               key={tier.id}
               className={`flex flex-col justify-between rounded-2xl border p-6 ${

@@ -78,6 +78,9 @@ export function GoldstreamApp({
   const [customToken, setCustomToken] = useState("");
   const [customHost, setCustomHost] = useState(initialViduHost);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [creditBalance, setCreditBalance] = useState<number>(
+    Number(initialContext.profile?.credits_balance ?? 0)
+  );
 
   const handleClerkClientSync = useCallback(
     (state: { isLoaded: boolean; isSignedIn: boolean; isAdmin: boolean }) => {
@@ -111,11 +114,23 @@ export function GoldstreamApp({
           setSignedIn(true);
           const adminFlag = Boolean(ctx?.isAdmin);
           setRealIsAdmin(adminFlag);
+          if (typeof ctx?.profile?.credits_balance === "number") {
+            setCreditBalance(ctx.profile.credits_balance);
+          }
           setActiveTab((prev) => {
             if (requestedTab && requestedTab !== "landing") return requestedTab;
             if (prev === "landing") return defaultSignedInTab;
             return prev;
           });
+        }
+      })
+      .catch(() => {});
+
+    fetch("/api/dashboard/credits", { cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (data && typeof data.creditBalance === "number") {
+          setCreditBalance(data.creditBalance);
         }
       })
       .catch(() => {});
@@ -161,6 +176,7 @@ export function GoldstreamApp({
         onTogglePreviewAsUser={handleTogglePreviewAsUser}
         clerkConfigured={clerkConfigured}
         signedIn={signedIn}
+        creditBalance={creditBalance}
         onOpenSettings={() => setSettingsOpen(true)}
       />
 
@@ -202,7 +218,11 @@ export function GoldstreamApp({
           </div>
         ) : !signedIn && clerkConfigured ? (
           activeTab === "pricing" ? (
-            <PricingSection onNavigate={setActiveTab} />
+            <PricingSection
+              onNavigate={setActiveTab}
+              isAdmin={false}
+              signedIn={false}
+            />
           ) : (
             <LandingPageSection onViewPricing={() => setActiveTab("pricing")} />
           )
@@ -218,10 +238,15 @@ export function GoldstreamApp({
                 isAdmin={effectiveAdmin}
                 customToken={customToken}
                 customHost={customHost}
+                onCreditsChange={setCreditBalance}
               />
             )}
             {activeTab === "pricing" && (
-              <PricingSection onNavigate={setActiveTab} />
+              <PricingSection
+                onNavigate={setActiveTab}
+                isAdmin={effectiveAdmin}
+                signedIn={signedIn}
+              />
             )}
             {activeTab === "users" && effectiveAdmin && (
               <UsersSection

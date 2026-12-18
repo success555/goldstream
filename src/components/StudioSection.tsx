@@ -43,6 +43,7 @@ interface StudioSectionProps {
   isAdmin: boolean;
   customToken: string;
   customHost: string;
+  onCreditsChange?: (balance: number) => void;
 }
 
 interface ProxyResult {
@@ -89,6 +90,7 @@ export function StudioSection({
   isAdmin,
   customToken,
   customHost,
+  onCreditsChange,
 }: StudioSectionProps) {
   const [mobilePane, setMobilePane] = useState<"configure" | "preview">("configure");
 
@@ -139,6 +141,7 @@ export function StudioSection({
       if (res.ok) {
         const data = (await res.json()) as DashboardCreditsSummary;
         setCreditsSummary(data);
+        onCreditsChange?.(data.creditBalance);
       }
     } catch {
       // Keep default credits summary

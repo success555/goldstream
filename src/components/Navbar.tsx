@@ -17,6 +17,7 @@ import {
   Users,
   Eye,
   Home,
+  Coins,
 } from "lucide-react";
 
 export type AppTab =
@@ -39,6 +40,7 @@ interface NavbarProps {
   onTogglePreviewAsUser: () => void;
   clerkConfigured: boolean;
   signedIn: boolean;
+  creditBalance?: number | null;
   onOpenSettings: () => void;
 }
 
@@ -53,6 +55,7 @@ export function Navbar({
   onTogglePreviewAsUser,
   clerkConfigured,
   signedIn,
+  creditBalance = 0,
   onOpenSettings,
 }: NavbarProps) {
   const visibleItems: {
@@ -179,6 +182,23 @@ export function Navbar({
                   {demoMode ? "Demo Mode" : "Live API"}
                 </span>
                 <Settings className="h-3.5 w-3.5 text-zinc-400" />
+              </button>
+            )}
+
+            {signedIn && (
+              <button
+                type="button"
+                onClick={() => onSelectTab("pricing")}
+                title="Available credit balance — click to view plans & add credits"
+                className="inline-flex min-h-[36px] items-center gap-1.5 rounded-full border border-amber-500/35 bg-amber-500/10 px-2.5 py-1 text-xs font-semibold text-amber-300 transition hover:border-amber-400/60 hover:bg-amber-500/20"
+              >
+                <Coins className="h-3.5 w-3.5 text-amber-400" />
+                <span className="tabular-nums">
+                  {(creditBalance ?? 0).toLocaleString()}
+                </span>
+                <span className="hidden text-amber-200/80 sm:inline">
+                  credits
+                </span>
               </button>
             )}
 

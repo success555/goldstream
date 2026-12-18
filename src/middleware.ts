@@ -12,6 +12,8 @@ const isPublicRoute = createRouteMatcher([
   "/sign-up(.*)",
   "/obs/(.*)",
   "/api/auth/me",
+  "/api/pricing",
+  "/api/billing/bachs/webhook",
   "/api/vidu/status",
   "/api/vidu/obs/(.*)",
 ]);
