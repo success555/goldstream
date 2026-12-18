@@ -1,0 +1,854 @@
+"use client";
+
+import React, { useEffect, useRef, useState } from "react";
+import {
+  Play,
+  Square,
+  Wand2,
+  CheckCircle2,
+  AlertCircle,
+  Loader2,
+  Radio,
+  Copy,
+  Check,
+  Video,
+  ArrowRight,
+  RefreshCw,
+  ExternalLink,
+  Tv,
+} from "lucide-react";
+import {
+  ImageUploadField,
+  type UploadedImageValue,
+} from "@/components/ImageUploadField";
+import {
+  CameraSourceInput,
+  type CameraStreamState,
+} from "@/components/CameraSourceInput";
+import {
+  connectViduEditingSocket,
+  extractEditingSessionInfo,
+  type ViduStreamSessionInfo,
+} from "@/lib/vidu-editing-client";
+import type { ObsSessionState } from "@/lib/obs-session-store";
+
+type OutputMode = "subject_and_bg" | "subject_only" | "background_only";
+
+interface StudioSectionProps {
+  demoMode: boolean;
+  customToken: string;
+  customHost: string;
+}
+
+interface ProxyResult {
+  mode: string;
+  status: number;
+  latency_ms?: number;
+  upstream_url?: string;
+  data?: Record<string, unknown>;
+  error?: string;
+}
+
+const DEFAULT_PROMPTS: Record<OutputMode, string> = {
+  subject_and_bg:
+    "Translate the live camera subject into the first uploaded character image and place them inside the second uploaded background image while preserving real-time pose and expressions.",
+  subject_only:
+    "Translate the live camera subject seamlessly into the uploaded target character image while preserving real-time pose and expressions.",
+  background_only:
+    "Replace only the background behind the person on camera with the uploaded background image while keeping the person's real appearance unchanged.",
+};
+
+function redactDataUrisForDisplay(obj: unknown): unknown {
+  if (typeof obj === "string") {
+    if (obj.startsWith("data:") && obj.length > 96) {
+      const prefix = obj.slice(0, obj.indexOf(",") + 1);
+      return `${prefix}<base64:${obj.length}_chars>`;
+    }
+    return obj;
+  }
+  if (Array.isArray(obj)) {
+    return obj.map(redactDataUrisForDisplay);
+  }
+  if (obj && typeof obj === "object") {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(obj)) {
+      out[k] = redactDataUrisForDisplay(v);
+    }
+    return out;
+  }
+  return obj;
+}
+
+export function StudioSection({
+  demoMode,
+  customToken,
+  customHost,
+}: StudioSectionProps) {
+  const [mobilePane, setMobilePane] = useState<"configure" | "preview">("configure");
+
+  // Vidu S3-Editing state (default camera -> subject &/or background image)
+  const [model, setModel] = useState<"vidu-s3" | "vidu-s2">("vidu-s3");
+  const [outputMode, setOutputMode] = useState<OutputMode>("subject_and_bg");
+  const [editType, setEditType] = useState("subject_replacement");
+  const [prompt, setPrompt] = useState(DEFAULT_PROMPTS.subject_and_bg);
+  const [targetImage, setTargetImage] = useState<UploadedImageValue | null>(null);
+  const [backgroundImage, setBackgroundImage] =
+    useState<UploadedImageValue | null>(null);
+  const [resolution, setResolution] = useState("720p");
+
+  const [cameraState, setCameraState] = useState<CameraStreamState>({
+    active: false,
+    stream: null,
+    deviceLabel: "System Default Camera",
+    resolutionLabel: "1280×720",
+    micEnabled: true,
+  });
+
+  const [editingSession, setEditingSession] = useState<ViduStreamSessionInfo | null>(
+    null
+  );
+  const [wsAcked, setWsAcked] = useState(false);
+  const [wsLogs, setWsLogs] = useState<string[]>([]);
+  const [originUrl, setOriginUrl] = useState("");
+  const [copiedObs, setCopiedObs] = useState(false);
+
+  const sourceStageVideoRef = useRef<HTMLVideoElement | null>(null);
+  const socketHandleRef = useRef<{
+    sendConfigUpdate: (nextPrompt: string, referenceImages: string[]) => void;
+    close: () => void;
+  } | null>(null);
+
+  const [validationError, setValidationError] = useState<string | null>(null);
+  const [isLoading, setIsLoading] = useState(false);
+  const [sessionActive, setSessionActive] = useState(false);
+  const [result, setResult] = useState<ProxyResult | null>(null);
+  const [copied, setCopied] = useState(false);
+
+  useEffect(() => {
+    if (typeof window !== "undefined") {
+      setOriginUrl(window.location.origin);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (sourceStageVideoRef.current) {
+      sourceStageVideoRef.current.srcObject = cameraState.stream ?? null;
+    }
+  }, [cameraState.stream, mobilePane]);
+
+  useEffect(() => {
+    return () => {
+      socketHandleRef.current?.close();
+    };
+  }, []);
+
+  const syncSupabaseAsset = async (
+    assetType: "subject" | "background",
+    file: UploadedImageValue | null
+  ) => {
+    if (!file) return;
+    try {
+      await fetch("/api/storage/upload", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          assetType,
+          dataUri: file.dataUri,
+          fileName: file.fileName,
+          width: file.width,
+          height: file.height,
+        }),
+      });
+    } catch {
+      // Non-blocking: Base64 dataUri still works if Supabase is not configured yet
+    }
+  };
+
+  const handleTargetImageChange = (next: UploadedImageValue | null) => {
+    setTargetImage(next);
+    void syncSupabaseAsset("subject", next);
+  };
+
+  const handleBackgroundImageChange = (next: UploadedImageValue | null) => {
+    setBackgroundImage(next);
+    void syncSupabaseAsset("background", next);
+  };
+
+  const appendWsLog = (entry: string) => {
+    const time = new Date().toLocaleTimeString();
+    setWsLogs((prev) => [`[${time}] ${entry}`, ...prev].slice(0, 12));
+  };
+
+  const getActiveReferenceImages = (): string[] => {
+    if (outputMode === "subject_only") {
+      return targetImage ? [targetImage.dataUri] : [];
+    }
+    if (outputMode === "background_only") {
+      return backgroundImage ? [backgroundImage.dataUri] : [];
+    }
+    const refs: string[] = [];
+    if (targetImage) refs.push(targetImage.dataUri);
+    if (backgroundImage) refs.push(backgroundImage.dataUri);
+    return refs.slice(0, 2);
+  };
+
+  const handleOutputModeChange = (nextMode: OutputMode) => {
+    setOutputMode(nextMode);
+    setPrompt(DEFAULT_PROMPTS[nextMode]);
+    if (nextMode === "background_only") {
+      setEditType("background_replacement");
+    } else {
+      setEditType("subject_replacement");
+    }
+  };
+
+  const syncObsDisplayState = async (
+    liveId: string,
+    active: boolean,
+    sessionOverride?: ViduStreamSessionInfo | null
+  ) => {
+    const activeSession = sessionOverride ?? editingSession;
+    const statePayload: ObsSessionState = {
+      liveId,
+      active,
+      demoMode,
+      model,
+      outputMode,
+      prompt,
+      resolution,
+      targetImageDataUri: targetImage?.dataUri ?? null,
+      backgroundImageDataUri: backgroundImage?.dataUri ?? null,
+      wsUrl: activeSession?.wsUrl,
+      clientSecret: activeSession?.clientSecret,
+      rtc: activeSession?.rtc,
+      updatedAt: new Date().toISOString(),
+    };
+
+    if (typeof BroadcastChannel !== "undefined") {
+      const channel = new BroadcastChannel("goldstream-obs-sync");
+      channel.postMessage(statePayload);
+      channel.close();
+    }
+
+    try {
+      await fetch(`/api/vidu/obs/${encodeURIComponent(liveId)}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(statePayload),
+      });
+    } catch {
+      // Ignore non-blocking OBS state sync errors
+    }
+  };
+
+  const buildRequestBody = () => {
+    const payload: Record<string, unknown> = {
+      model,
+      prompt,
+      reference_images: getActiveReferenceImages(),
+      managed_rtc: {},
+      resolution,
+    };
+
+    if (model === "vidu-s2") {
+      payload.editing_type = editType;
+    }
+
+    return payload;
+  };
+
+  const handleDispatch = async () => {
+    setValidationError(null);
+
+    if (!demoMode) {
+      if (outputMode === "subject_only" && !targetImage) {
+        setValidationError("Please upload a Target Subject Image.");
+        return;
+      }
+      if (outputMode === "background_only" && !backgroundImage) {
+        setValidationError("Please upload an Output Background Image.");
+        return;
+      }
+      if (outputMode === "subject_and_bg" && !targetImage && !backgroundImage) {
+        setValidationError(
+          "Please upload at least a Target Subject Image or Output Background Image."
+        );
+        return;
+      }
+    }
+
+    if (socketHandleRef.current) {
+      socketHandleRef.current.close();
+      socketHandleRef.current = null;
+    }
+    setWsAcked(false);
+    setWsLogs([]);
+
+    setIsLoading(true);
+    setMobilePane("preview");
+
+    try {
+      const res = await fetch("/api/vidu/proxy", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          method: "POST",
+          path: "/live/v1/streams",
+          body: buildRequestBody(),
+          demoMode,
+          customToken: customToken || undefined,
+          customHost: customHost || undefined,
+        }),
+      });
+      const json = (await res.json()) as ProxyResult;
+      setResult(json);
+
+      if (res.ok && json.status >= 200 && json.status < 300) {
+        setSessionActive(true);
+        const parsedSession = extractEditingSessionInfo(
+          json.data,
+          customHost || undefined
+        );
+        if (parsedSession) {
+          setEditingSession(parsedSession);
+          void syncObsDisplayState(parsedSession.liveId, true, parsedSession);
+          socketHandleRef.current = connectViduEditingSocket(
+            parsedSession,
+            demoMode,
+            {
+              onLog: appendWsLog,
+              onAckSuccess: () => setWsAcked(true),
+              onError: (errMsg) => appendWsLog(`Error: ${errMsg}`),
+              onClose: () => setWsAcked(false),
+            }
+          );
+        }
+      } else {
+        setSessionActive(false);
+      }
+    } catch (err) {
+      setSessionActive(false);
+      setResult({
+        mode: demoMode ? "demo" : "live",
+        status: 500,
+        error: err instanceof Error ? err.message : "Network error",
+      });
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const handlePushLiveTargetUpdate = () => {
+    if (!socketHandleRef.current || !editingSession) return;
+    socketHandleRef.current.sendConfigUpdate(prompt, getActiveReferenceImages());
+    void syncObsDisplayState(editingSession.liveId, true, editingSession);
+  };
+
+  const handleStopSession = () => {
+    if (socketHandleRef.current) {
+      socketHandleRef.current.close();
+      socketHandleRef.current = null;
+    }
+    if (editingSession) {
+      void syncObsDisplayState(editingSession.liveId, false, editingSession);
+    }
+    setSessionActive(false);
+    setWsAcked(false);
+  };
+
+  const handleCopyJson = async () => {
+    if (!result) return;
+    await navigator.clipboard.writeText(JSON.stringify(result, null, 2));
+    setCopied(true);
+    setTimeout(() => setCopied(false), 1800);
+  };
+
+  const obsDisplayUrl = editingSession
+    ? `${originUrl}/obs/${editingSession.liveId}?hud=0`
+    : "";
+
+  const handleCopyObsUrl = async () => {
+    if (!obsDisplayUrl) return;
+    await navigator.clipboard.writeText(obsDisplayUrl);
+    setCopiedObs(true);
+    setTimeout(() => setCopiedObs(false), 1800);
+  };
+
+  return (
+    <div className="space-y-6 pb-12">
+      {/* Studio Header */}
+      <div className="flex flex-col gap-3 rounded-2xl border border-white/10 bg-[#111216] p-4 sm:flex-row sm:items-center sm:justify-between sm:p-6">
+        <div>
+          <div className="flex items-center gap-2">
+            <Wand2 className="h-5 w-5 text-amber-400" />
+            <h1 className="text-xl font-bold text-white sm:text-2xl">
+              Goldstream Camera &rarr; Image Studio
+            </h1>
+          </div>
+          <p className="mt-1 text-xs text-zinc-400 sm:text-sm">
+            Capture your default camera, change subject &amp; background live, and send a clean OBS stream link for display.
+          </p>
+        </div>
+
+        <span className="inline-flex w-fit items-center gap-1.5 rounded-full border border-amber-500/30 bg-amber-500/10 px-3 py-1 font-mono text-xs font-semibold text-amber-300">
+          POST /live/v1/streams
+        </span>
+      </div>
+
+      {/* Mobile Pane Switcher */}
+      <div className="grid grid-cols-2 gap-2 rounded-xl border border-white/10 bg-[#111216] p-1 lg:hidden">
+        <button
+          type="button"
+          onClick={() => setMobilePane("configure")}
+          className={`min-h-[40px] rounded-lg text-xs font-semibold transition ${
+            mobilePane === "configure"
+              ? "bg-amber-500/20 text-amber-300"
+              : "text-zinc-400"
+          }`}
+        >
+          1. Camera &amp; Images
+        </button>
+        <button
+          type="button"
+          onClick={() => setMobilePane("preview")}
+          className={`min-h-[40px] rounded-lg text-xs font-semibold transition ${
+            mobilePane === "preview"
+              ? "bg-amber-500/20 text-amber-300"
+              : "text-zinc-400"
+          }`}
+        >
+          2. Output &amp; OBS Link
+        </button>
+      </div>
+
+      {/* Split Workspace */}
+      <div className="grid gap-6 lg:grid-cols-12">
+        {/* Left: Camera + Target Subject & Output Background Controls */}
+        <div
+          className={`space-y-4 rounded-2xl border border-white/10 bg-[#111216] p-5 lg:col-span-5 ${
+            mobilePane === "configure" ? "block" : "hidden lg:block"
+          }`}
+        >
+          <div className="flex items-center justify-between border-b border-white/10 pb-3">
+            <span className="font-mono text-xs text-amber-300">
+              Vidu S3-Editing Stream
+            </span>
+            <span className="rounded-md bg-white/5 px-2 py-0.5 text-[11px] text-zinc-400">
+              Max 2 Ref Images
+            </span>
+          </div>
+
+          <CameraSourceInput onStreamChange={setCameraState} />
+
+          {/* Output Mode Pills */}
+          <div>
+            <label className="mb-1.5 block text-xs font-medium text-zinc-300">
+              Output Transformation Mode
+            </label>
+            <div className="grid grid-cols-3 gap-1.5 rounded-xl border border-white/10 bg-zinc-950 p-1">
+              {(
+                [
+                  { id: "subject_and_bg", label: "Both" },
+                  { id: "subject_only", label: "Subject Only" },
+                  { id: "background_only", label: "BG Only" },
+                ] as const
+              ).map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => handleOutputModeChange(item.id)}
+                  className={`min-h-[36px] rounded-lg px-2 text-[11px] font-semibold transition ${
+                    outputMode === item.id
+                      ? "bg-amber-500 text-zinc-950"
+                      : "text-zinc-300 hover:bg-white/5"
+                  }`}
+                >
+                  {item.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {outputMode !== "background_only" && (
+            <ImageUploadField
+              label="Target Subject Image"
+              helperText="Upload character/avatar to translate the camera person into"
+              value={targetImage}
+              onChange={handleTargetImageChange}
+            />
+          )}
+
+          {outputMode !== "subject_only" && (
+            <ImageUploadField
+              label="Output Background Image (Change Live Anytime)"
+              helperText="Upload a scene/studio background for the outputted video"
+              value={backgroundImage}
+              onChange={handleBackgroundImageChange}
+            />
+          )}
+
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="mb-1 block text-xs font-medium text-zinc-300">
+                Model
+              </label>
+              <select
+                value={model}
+                onChange={(e) => setModel(e.target.value as "vidu-s3" | "vidu-s2")}
+                className="w-full rounded-xl border border-white/10 bg-zinc-950 px-3 py-2.5 text-sm text-white focus:border-amber-500/60 focus:outline-none"
+              >
+                <option value="vidu-s3">vidu-s3 (Recommended)</option>
+                <option value="vidu-s2">vidu-s2</option>
+              </select>
+            </div>
+
+            <div>
+              <label className="mb-1 block text-xs font-medium text-zinc-300">
+                Resolution
+              </label>
+              <select
+                value={resolution}
+                onChange={(e) => setResolution(e.target.value)}
+                className="w-full rounded-xl border border-white/10 bg-zinc-950 px-3 py-2.5 text-sm text-white focus:border-amber-500/60 focus:outline-none"
+              >
+                <option value="540p">540p</option>
+                <option value="720p">720p</option>
+                <option value="1080p">1080p</option>
+              </select>
+            </div>
+          </div>
+
+          {model === "vidu-s2" && (
+            <div>
+              <label className="mb-1 block text-xs font-medium text-zinc-300">
+                Transform Mode (vidu-s2 only)
+              </label>
+              <select
+                value={editType}
+                onChange={(e) => setEditType(e.target.value)}
+                className="w-full rounded-xl border border-white/10 bg-zinc-950 px-3 py-2.5 text-sm text-white focus:border-amber-500/60 focus:outline-none"
+              >
+                <option value="subject_replacement">subject_replacement</option>
+                <option value="background_replacement">background_replacement</option>
+                <option value="style_transfer">style_transfer</option>
+                <option value="virtual_try-on">virtual_try-on</option>
+              </select>
+            </div>
+          )}
+
+          <div>
+            <label className="mb-1 block text-xs font-medium text-zinc-300">
+              Real-Time Translation Prompt
+            </label>
+            <textarea
+              rows={3}
+              value={prompt}
+              onChange={(e) => setPrompt(e.target.value)}
+              className="w-full rounded-xl border border-white/10 bg-zinc-950 px-3 py-2.5 text-sm text-white focus:border-amber-500/60 focus:outline-none"
+            />
+          </div>
+
+          {validationError && (
+            <div className="flex items-start gap-2 rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-300">
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+              <span>{validationError}</span>
+            </div>
+          )}
+
+          {/* Action Buttons */}
+          <div className="flex flex-wrap gap-2.5 pt-2">
+            <button
+              type="button"
+              onClick={handleDispatch}
+              disabled={isLoading}
+              className="flex min-h-[46px] flex-1 items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-amber-400 to-amber-500 px-4 py-2.5 text-sm font-semibold text-zinc-950 shadow-lg shadow-amber-500/15 transition hover:brightness-105 disabled:opacity-60"
+            >
+              {isLoading ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <Play className="h-4 w-4" />
+              )}
+              {demoMode ? "Run in Demo Mode" : "Start Live Transform"}
+            </button>
+
+            {sessionActive && wsAcked && (
+              <button
+                type="button"
+                onClick={handlePushLiveTargetUpdate}
+                className="flex min-h-[46px] items-center justify-center gap-1.5 rounded-xl border border-amber-500/40 bg-amber-500/15 px-3.5 py-2.5 text-xs font-semibold text-amber-300 transition hover:bg-amber-500/25"
+              >
+                <RefreshCw className="h-3.5 w-3.5" />
+                Update Output / BG
+              </button>
+            )}
+
+            {sessionActive && (
+              <button
+                type="button"
+                onClick={handleStopSession}
+                className="flex min-h-[46px] items-center justify-center gap-2 rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-2.5 text-sm font-semibold text-rose-300 transition hover:bg-rose-500/20"
+              >
+                <Square className="h-4 w-4" />
+                Hangup
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Right: Dual-Feed Preview Stage, OBS Stream Link & JSON Inspector */}
+        <div
+          className={`space-y-4 lg:col-span-7 ${
+            mobilePane === "preview" ? "block" : "hidden lg:block"
+          }`}
+        >
+          <div className="overflow-hidden rounded-2xl border border-white/10 bg-[#111216]">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 px-4 py-3">
+              <div className="flex items-center gap-2">
+                <Radio
+                  className={`h-4 w-4 ${
+                    sessionActive ? "animate-pulse text-emerald-400" : "text-zinc-500"
+                  }`}
+                />
+                <span className="text-xs font-semibold text-white">
+                  Default Camera &rarr; Translated Output
+                </span>
+              </div>
+              <div className="flex items-center gap-2 font-mono text-[11px]">
+                {wsAcked && (
+                  <span className="rounded-md bg-emerald-500/15 px-2 py-0.5 text-emerald-300">
+                    conn_init_ack
+                  </span>
+                )}
+                <span className="rounded-md bg-white/5 px-2 py-0.5 text-zinc-300">
+                  {resolution}
+                </span>
+                <span
+                  className={`rounded-md px-2 py-0.5 ${
+                    demoMode
+                      ? "bg-amber-500/15 text-amber-300"
+                      : "bg-emerald-500/15 text-emerald-300"
+                  }`}
+                >
+                  {demoMode ? "DEMO" : "LIVE"}
+                </span>
+              </div>
+            </div>
+
+            <div className="space-y-3 bg-zinc-950 p-4">
+              <div className="grid gap-3 sm:grid-cols-2">
+                {/* Source Default Camera Feed */}
+                <div className="relative overflow-hidden rounded-xl border border-white/10 bg-[#0d0e13]">
+                  <div className="flex items-center justify-between border-b border-white/10 px-3 py-1.5 text-[11px]">
+                    <span className="flex items-center gap-1.5 font-semibold text-zinc-200">
+                      <Video className="h-3.5 w-3.5 text-amber-400" />
+                      Source: Default Camera
+                    </span>
+                    <span
+                      className={`font-mono text-[10px] ${
+                        cameraState.active ? "text-emerald-300" : "text-zinc-500"
+                      }`}
+                    >
+                      {cameraState.active ? "ACTIVE" : "OFF"}
+                    </span>
+                  </div>
+                  <div className="relative flex aspect-video items-center justify-center bg-black">
+                    <video
+                      ref={sourceStageVideoRef}
+                      autoPlay
+                      playsInline
+                      muted
+                      className={`h-full w-full object-cover ${
+                        cameraState.active ? "block" : "hidden"
+                      }`}
+                    />
+                    {!cameraState.active && (
+                      <p className="px-4 text-center text-xs text-zinc-500">
+                        Click &ldquo;Enable Camera&rdquo; to stream from your device&apos;s default camera.
+                      </p>
+                    )}
+                  </div>
+                </div>
+
+                {/* Output Translated to Uploaded Subject + Background */}
+                <div className="relative overflow-hidden rounded-xl border border-amber-500/30 bg-[#0d0e13]">
+                  <div className="flex items-center justify-between border-b border-white/10 px-3 py-1.5 text-[11px]">
+                    <span className="flex items-center gap-1.5 font-semibold text-amber-300">
+                      <Wand2 className="h-3.5 w-3.5" />
+                      Output: Target + Background
+                    </span>
+                    <span className="font-mono text-[10px] text-emerald-300">
+                      {wsAcked ? "WSS READY" : sessionActive ? "INIT..." : "STANDBY"}
+                    </span>
+                  </div>
+                  <div className="relative flex aspect-video flex-col items-center justify-center overflow-hidden bg-gradient-to-br from-zinc-950 via-[#15131f] to-zinc-950 p-3 text-center">
+                    {backgroundImage && outputMode !== "subject_only" && (
+                      <img
+                        src={backgroundImage.dataUri}
+                        alt="Output background preview"
+                        className={`absolute inset-0 h-full w-full object-cover transition-opacity ${
+                          sessionActive ? "opacity-90" : "opacity-45"
+                        }`}
+                      />
+                    )}
+                    {targetImage && outputMode !== "background_only" && (
+                      <img
+                        src={targetImage.dataUri}
+                        alt="Target subject preview"
+                        className={`relative z-10 h-20 w-20 rounded-xl border border-amber-400/60 object-cover shadow-xl transition-opacity ${
+                          sessionActive ? "opacity-95" : "opacity-75"
+                        }`}
+                      />
+                    )}
+                    <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/80 via-black/25 to-black/30" />
+
+                    <div className="relative z-10 mt-2 space-y-1">
+                      {sessionActive && editingSession ? (
+                        <>
+                          <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/20 px-2.5 py-0.5 font-mono text-[10px] font-semibold text-emerald-300">
+                            <ArrowRight className="h-3 w-3" />
+                            {model}
+                          </span>
+                          <p className="font-mono text-[11px] text-white">
+                            live_id: {editingSession.liveId}
+                          </p>
+                          {editingSession.rtc?.render_uid && (
+                            <p className="font-mono text-[10px] text-amber-300">
+                              render_uid: {editingSession.rtc.render_uid}
+                            </p>
+                          )}
+                        </>
+                      ) : (
+                        <p className="text-xs text-zinc-200">
+                          {targetImage || backgroundImage
+                            ? "Assets loaded. Click Start Live Transform."
+                            : "Upload a subject and/or background image."}
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* OBS Display Link Card */}
+              <div className="rounded-xl border border-amber-500/25 bg-[#0d0e13] p-3.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <Tv className="h-4 w-4 text-amber-400" />
+                    <span className="text-xs font-semibold text-white">
+                      OBS Studio Display Stream Link
+                    </span>
+                  </div>
+
+                  {editingSession && (
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={handleCopyObsUrl}
+                        className="inline-flex min-h-[32px] items-center gap-1.5 rounded-lg bg-amber-500 px-3 py-1 text-[11px] font-semibold text-zinc-950 transition hover:brightness-105"
+                      >
+                        {copiedObs ? (
+                          <Check className="h-3.5 w-3.5" />
+                        ) : (
+                          <Copy className="h-3.5 w-3.5" />
+                        )}
+                        {copiedObs ? "Copied Link" : "Copy OBS Link"}
+                      </button>
+                      <a
+                        href={obsDisplayUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex min-h-[32px] items-center gap-1 rounded-lg border border-white/15 bg-white/5 px-2.5 py-1 text-[11px] font-medium text-zinc-200 hover:bg-white/10"
+                      >
+                        Open
+                        <ExternalLink className="h-3 w-3" />
+                      </a>
+                    </div>
+                  )}
+                </div>
+
+                {editingSession ? (
+                  <div className="mt-2 space-y-1.5">
+                    <code className="block break-all rounded-lg border border-white/10 bg-black/60 px-3 py-2 font-mono text-[11px] text-amber-300">
+                      {obsDisplayUrl}
+                    </code>
+                    <p className="text-[11px] text-zinc-400">
+                      In OBS Studio: <strong>Sources &rarr; + &rarr; Browser</strong> &rarr; paste link (1280&times;720) &rarr; <strong>Start Virtual Camera</strong>.
+                    </p>
+                  </div>
+                ) : (
+                  <p className="mt-1.5 text-[11px] text-zinc-400">
+                    Start a session to generate a borderless OBS Browser Source URL you can paste into OBS on any PC.
+                  </p>
+                )}
+              </div>
+
+              {wsLogs.length > 0 && (
+                <div className="rounded-xl border border-white/10 bg-[#0d0e13] p-3">
+                  <p className="mb-1.5 text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
+                    Vidu S3-Editing Signaling Log (WSS conn_init &rarr; RTC)
+                  </p>
+                  <div className="max-h-28 space-y-1 overflow-y-auto font-mono text-[11px] text-emerald-300">
+                    {wsLogs.map((line, idx) => (
+                      <div key={idx}>{line}</div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* JSON Response Output */}
+          <div className="overflow-hidden rounded-2xl border border-white/10 bg-[#111216]">
+            <div className="flex items-center justify-between border-b border-white/10 px-4 py-3">
+              <div className="flex items-center gap-2">
+                {result?.error || (result && result.status >= 400) ? (
+                  <AlertCircle className="h-4 w-4 text-rose-400" />
+                ) : (
+                  <CheckCircle2 className="h-4 w-4 text-emerald-400" />
+                )}
+                <span className="text-xs font-semibold text-white">
+                  API Proxy Response
+                </span>
+                {result && (
+                  <span className="rounded bg-white/5 px-2 py-0.5 font-mono text-[11px] text-zinc-300">
+                    HTTP {result.status}
+                  </span>
+                )}
+              </div>
+
+              {result && (
+                <button
+                  type="button"
+                  onClick={handleCopyJson}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-white/5 px-2.5 py-1 text-xs text-zinc-300 transition hover:bg-white/10"
+                >
+                  {copied ? (
+                    <Check className="h-3.5 w-3.5 text-emerald-400" />
+                  ) : (
+                    <Copy className="h-3.5 w-3.5" />
+                  )}
+                  {copied ? "Copied" : "Copy"}
+                </button>
+              )}
+            </div>
+
+            <pre className="max-h-80 overflow-x-auto overflow-y-auto bg-zinc-950 p-4 font-mono text-xs leading-relaxed text-zinc-200">
+              {result
+                ? JSON.stringify(redactDataUrisForDisplay(result), null, 2)
+                : JSON.stringify(
+                    redactDataUrisForDisplay(buildRequestBody()),
+                    null,
+                    2
+                  )}
+            </pre>
+            {!result && (
+              <div className="border-t border-white/10 bg-zinc-900/50 px-4 py-2 text-[11px] text-zinc-400">
+                Showing live request payload preview (base64 strings abbreviated for readability).
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

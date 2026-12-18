@@ -1,0 +1,50 @@
+import type { Metadata, Viewport } from "next";
+import { ClerkProvider } from "@clerk/nextjs";
+import { isClerkConfigured } from "@/lib/auth";
+import "./globals.css";
+
+export const dynamic = "force-dynamic";
+
+export const metadata: Metadata = {
+  title: "Goldstream — Real-Time Camera-to-Image Stream Studio",
+  description:
+    "Responsive web and mobile Camera-to-Image real-time stream editing studio powered by Vidu S3-Editing, Clerk, Supabase, and Resend.",
+};
+
+export const viewport: Viewport = {
+  width: "device-width",
+  initialScale: 1,
+  viewportFit: "cover",
+  themeColor: "#09090b",
+};
+
+export default function RootLayout({
+  children,
+}: Readonly<{
+  children: React.ReactNode;
+}>) {
+  const clerkReady = isClerkConfigured();
+
+  const body = (
+    <html lang="en">
+      <body className="min-h-screen bg-[#09090b] font-sans text-zinc-100 antialiased selection:bg-amber-500/30 selection:text-amber-200">
+        {children}
+      </body>
+    </html>
+  );
+
+  if (clerkReady) {
+    return (
+      <ClerkProvider
+        signInUrl="/sign-in"
+        signUpUrl="/sign-up"
+        signInForceRedirectUrl="/?tab=studio"
+        signUpForceRedirectUrl="/?tab=studio"
+      >
+        {body}
+      </ClerkProvider>
+    );
+  }
+
+  return body;
+}

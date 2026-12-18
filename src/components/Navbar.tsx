@@ -1,0 +1,210 @@
+"use client";
+
+import React from "react";
+import Link from "next/link";
+import { UserButton } from "@clerk/nextjs";
+import {
+  Sparkles,
+  BookOpen,
+  Radio,
+  Layers,
+  Settings,
+  ExternalLink,
+  Activity,
+  CreditCard,
+  LogIn,
+  Shield,
+} from "lucide-react";
+import { VIDU_DOC_SOURCE } from "@/lib/vidu-docs";
+
+export type AppTab = "overview" | "studio" | "pricing" | "docs" | "websocket";
+
+interface NavbarProps {
+  activeTab: AppTab;
+  onSelectTab: (tab: AppTab) => void;
+  demoMode: boolean;
+  hasServerKey: boolean;
+  isAdmin: boolean;
+  clerkConfigured: boolean;
+  signedIn: boolean;
+  onOpenSettings: () => void;
+}
+
+const ALL_NAV_ITEMS: {
+  id: AppTab;
+  label: string;
+  shortLabel: string;
+  adminOnly?: boolean;
+  icon: React.ComponentType<{ className?: string }>;
+}[] = [
+  { id: "overview", label: "Overview", shortLabel: "Home", adminOnly: true, icon: Layers },
+  { id: "studio", label: "Live Studio", shortLabel: "Studio", icon: Sparkles },
+  { id: "pricing", label: "Pricing", shortLabel: "Pricing", icon: CreditCard },
+  { id: "docs", label: "API Docs", shortLabel: "Docs", adminOnly: true, icon: BookOpen },
+  { id: "websocket", label: "WebSocket Lab", shortLabel: "WS Lab", adminOnly: true, icon: Radio },
+];
+
+export function Navbar({
+  activeTab,
+  onSelectTab,
+  demoMode,
+  hasServerKey,
+  isAdmin,
+  clerkConfigured,
+  signedIn,
+  onOpenSettings,
+}: NavbarProps) {
+  const visibleItems = ALL_NAV_ITEMS.filter(
+    (item) => !item.adminOnly || isAdmin
+  );
+
+  return (
+    <>
+      {/* Top Header (Desktop + Mobile) */}
+      <header className="sticky top-0 z-40 border-b border-white/10 bg-[#09090b]/85 backdrop-blur-xl">
+        <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-3 px-4 sm:px-6 lg:px-8">
+          {/* Brand */}
+          <button
+            type="button"
+            onClick={() => onSelectTab(isAdmin ? "overview" : "studio")}
+            className="flex items-center gap-2.5 text-left focus:outline-none"
+          >
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-amber-400 via-amber-500 to-orange-600 shadow-lg shadow-amber-500/20">
+              <Activity className="h-5 w-5 text-zinc-950" />
+            </div>
+            <div>
+              <div className="flex items-center gap-1.5">
+                <span className="text-base font-bold tracking-tight text-white sm:text-lg">
+                  Goldstream
+                </span>
+                {isAdmin && (
+                  <span className="hidden items-center gap-1 rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-amber-300 sm:inline-flex">
+                    <Shield className="h-2.5 w-2.5" />
+                    Admin
+                  </span>
+                )}
+              </div>
+              <p className="hidden text-[11px] text-zinc-400 sm:block">
+                Real-Time Camera Stream Editing
+              </p>
+            </div>
+          </button>
+
+          {/* Desktop Center Nav */}
+          <nav
+            aria-label="Primary Navigation"
+            className="hidden items-center gap-1 rounded-full border border-white/10 bg-zinc-900/70 p-1 md:flex"
+          >
+            {visibleItems.map((item) => {
+              const Icon = item.icon;
+              const isActive = activeTab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => onSelectTab(item.id)}
+                  className={`flex items-center gap-2 rounded-full px-4 py-1.5 text-sm font-medium transition-all ${
+                    isActive
+                      ? "bg-gradient-to-r from-amber-400 to-amber-500 text-zinc-950 shadow-sm"
+                      : "text-zinc-300 hover:bg-white/5 hover:text-white"
+                  }`}
+                >
+                  <Icon className="h-4 w-4" />
+                  {item.label}
+                </button>
+              );
+            })}
+          </nav>
+
+          {/* Right Action Controls */}
+          <div className="flex items-center gap-2">
+            {isAdmin && (
+              <button
+                type="button"
+                onClick={onOpenSettings}
+                className="flex min-h-[38px] items-center gap-2 rounded-full border border-white/10 bg-zinc-900/90 px-3 py-1.5 text-xs font-medium text-zinc-200 transition hover:border-amber-500/40 hover:bg-zinc-800"
+                title="Configure API Mode & Integrations"
+              >
+                <span
+                  className={`h-2 w-2 rounded-full ${
+                    demoMode
+                      ? "bg-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.8)]"
+                      : hasServerKey
+                      ? "bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.8)]"
+                      : "bg-sky-400"
+                  }`}
+                />
+                <span className="hidden sm:inline">
+                  {demoMode ? "Demo Mode" : "Live API"}
+                </span>
+                <span className="sm:hidden">{demoMode ? "Demo" : "Live"}</span>
+                <Settings className="h-3.5 w-3.5 text-zinc-400" />
+              </button>
+            )}
+
+            {clerkConfigured &&
+              (signedIn ? (
+                <div className="flex items-center">
+                  <UserButton />
+                </div>
+              ) : (
+                <Link
+                  href="/sign-in"
+                  className="inline-flex min-h-[38px] items-center gap-1.5 rounded-full bg-gradient-to-r from-amber-400 to-amber-500 px-3.5 py-1.5 text-xs font-semibold text-zinc-950 transition hover:brightness-105"
+                >
+                  <LogIn className="h-3.5 w-3.5" />
+                  Sign In
+                </Link>
+              ))}
+
+            {isAdmin && (
+              <a
+                href={VIDU_DOC_SOURCE}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="hidden min-h-[38px] items-center gap-1.5 rounded-full border border-amber-500/30 bg-amber-500/10 px-3.5 py-1.5 text-xs font-semibold text-amber-300 transition hover:bg-amber-500/20 lg:inline-flex"
+              >
+                Source Docs
+                <ExternalLink className="h-3.5 w-3.5" />
+              </a>
+            )}
+          </div>
+        </div>
+      </header>
+
+      {/* Mobile Bottom Navigation Bar */}
+      <nav
+        aria-label="Mobile Bottom Navigation"
+        className="pb-safe fixed inset-x-0 bottom-0 z-40 border-t border-white/10 bg-[#09090b]/95 backdrop-blur-xl md:hidden"
+      >
+        <div
+          className={`grid gap-1 px-1.5 py-1.5 ${
+            visibleItems.length <= 2 ? "grid-cols-2" : "grid-cols-5"
+          }`}
+        >
+          {visibleItems.map((item) => {
+            const Icon = item.icon;
+            const isActive = activeTab === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => onSelectTab(item.id)}
+                className={`flex min-h-[48px] flex-col items-center justify-center gap-1 rounded-xl px-1 py-1.5 text-[11px] font-medium transition ${
+                  isActive
+                    ? "bg-amber-500/15 text-amber-300"
+                    : "text-zinc-400 hover:text-zinc-200"
+                }`}
+              >
+                <Icon
+                  className={`h-4 w-4 ${isActive ? "text-amber-400" : "text-zinc-400"}`}
+                />
+                <span>{item.shortLabel}</span>
+              </button>
+            );
+          })}
+        </div>
+      </nav>
+    </>
+  );
+}

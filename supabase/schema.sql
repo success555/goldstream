@@ -1,0 +1,180 @@
+-- ============================================================================
+-- Goldstream Supabase Postgres Schema Blueprint
+-- Stack: Clerk (Auth) + Supabase (Postgres & Storage) + Resend (Email) + Vidu S3
+-- ============================================================================
+
+create extension if not exists "pgcrypto";
+
+-- ----------------------------------------------------------------------------
+-- 1. Profiles (synced with Clerk users)
+-- ----------------------------------------------------------------------------
+create table if not exists public.profiles (
+  id uuid primary key default gen_random_uuid(),
+  clerk_user_id text unique not null,
+  email text unique not null,
+  full_name text,
+  avatar_url text,
+  role text not null default 'user' check (role in ('user', 'admin')),
+  active_plan text not null default 'none' check (active_plan in ('none', 'standard', 'premium', 'ultimate')),
+  credits_balance integer not null default 0 check (credits_balance >= 0),
+  monthly_credit_allowance integer not null default 0,
+  billing_cycle_end timestamptz,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create index if not exists idx_profiles_clerk_user_id on public.profiles (clerk_user_id);
+create index if not exists idx_profiles_email on public.profiles (email);
+
+-- ----------------------------------------------------------------------------
+-- 2. Subscriptions (Paid plans only: Standard $15, Premium $49, Ultimate $150)
+-- ----------------------------------------------------------------------------
+create table if not exists public.subscriptions (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references public.profiles(id) on delete cascade,
+  tier text not null check (tier in ('standard', 'premium', 'ultimate')),
+  price_usd_cents integer not null check (price_usd_cents in (1500, 4900, 15000)),
+  credits_per_month integer not null check (credits_per_month in (700, 3500, 10000)),
+  status text not null default 'active' check (status in ('active', 'past_due', 'canceled')),
+  external_customer_id text,
+  external_subscription_id text,
+  current_period_start timestamptz not null default now(),
+  current_period_end timestamptz not null,
+  created_at timestamptz not null default now()
+);
+
+create index if not exists idx_subscriptions_user_id on public.subscriptions (user_id);
+
+-- ----------------------------------------------------------------------------
+-- 3. Uploaded Assets (Subject & Background images stored in Supabase Storage)
+-- ----------------------------------------------------------------------------
+create table if not exists public.uploaded_assets (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references public.profiles(id) on delete cascade,
+  asset_type text not null check (asset_type in ('subject', 'background')),
+  storage_bucket text not null check (storage_bucket in ('goldstream-subjects', 'goldstream-backgrounds')),
+  storage_path text not null,
+  public_url text,
+  mime_type text not null,
+  width integer,
+  height integer,
+  size_bytes integer,
+  created_at timestamptz not null default now()
+);
+
+create index if not exists idx_uploaded_assets_user_id on public.uploaded_assets (user_id);
+
+-- ----------------------------------------------------------------------------
+-- 4. Stream Sessions (Vidu S3-Editing sessions & OBS Display Link metadata)
+-- ----------------------------------------------------------------------------
+create table if not exists public.stream_sessions (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid references public.profiles(id) on delete set null,
+  vidu_live_id text unique not null,
+  model text not null default 'vidu-s3',
+  output_mode text not null default 'subject_and_bg' check (output_mode in ('subject_and_bg', 'subject_only', 'background_only')),
+  resolution text not null default '720p',
+  prompt text,
+  subject_asset_id uuid references public.uploaded_assets(id) on delete set null,
+  background_asset_id uuid references public.uploaded_assets(id) on delete set null,
+  obs_display_path text,
+  rtc_provider text,
+  rtc_channel_id text,
+  rtc_render_uid text,
+  status text not null default 'waiting' check (status in ('waiting', 'active', 'ended', 'failed')),
+  duration_seconds integer not null default 0,
+  credits_used numeric(10, 2) not null default 0,
+  started_at timestamptz,
+  ended_at timestamptz,
+  created_at timestamptz not null default now()
+);
+
+create index if not exists idx_stream_sessions_user_id on public.stream_sessions (user_id);
+create index if not exists idx_stream_sessions_vidu_live_id on public.stream_sessions (vidu_live_id);
+
+-- ----------------------------------------------------------------------------
+-- 5. Credit Ledger (Immutable log: 1 credit = 1 sec live stream editing)
+-- ----------------------------------------------------------------------------
+create table if not exists public.credit_ledger (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references public.profiles(id) on delete cascade,
+  session_id uuid references public.stream_sessions(id) on delete set null,
+  delta_credits integer not null,
+  reason text not null check (reason in ('subscription_grant', 'stream_usage', 'admin_adjustment', 'refund')),
+  notes text,
+  created_at timestamptz not null default now()
+);
+
+create index if not exists idx_credit_ledger_user_id on public.credit_ledger (user_id);
+
+-- ----------------------------------------------------------------------------
+-- 6. Email Logs (Resend transactional email audit trail)
+-- ----------------------------------------------------------------------------
+create table if not exists public.email_logs (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid references public.profiles(id) on delete set null,
+  recipient_email text not null,
+  template text not null check (template in ('welcome', 'session_receipt', 'low_credits', 'plan_activated')),
+  resend_message_id text,
+  status text not null default 'sent' check (status in ('sent', 'failed')),
+  error_message text,
+  created_at timestamptz not null default now()
+);
+
+create index if not exists idx_email_logs_user_id on public.email_logs (user_id);
+
+-- ----------------------------------------------------------------------------
+-- 7. Automatic updated_at trigger for profiles
+-- ----------------------------------------------------------------------------
+create or replace function public.set_updated_at()
+returns trigger as $$
+begin
+  new.updated_at = now();
+  return new;
+end;
+$$ language plpgsql;
+
+drop trigger if exists trg_profiles_updated_at on public.profiles;
+create trigger trg_profiles_updated_at
+before update on public.profiles
+for each row execute function public.set_updated_at();
+
+-- ----------------------------------------------------------------------------
+-- 8. Row-Level Security (RLS)
+-- Note: Server routes using SUPABASE_SERVICE_ROLE_KEY bypass RLS securely.
+-- ----------------------------------------------------------------------------
+alter table public.profiles enable row level security;
+alter table public.subscriptions enable row level security;
+alter table public.uploaded_assets enable row level security;
+alter table public.stream_sessions enable row level security;
+alter table public.credit_ledger enable row level security;
+alter table public.email_logs enable row level security;
+
+-- Read-own policies when using Supabase JWT mapped to clerk_user_id claim
+drop policy if exists "Users can view own profile" on public.profiles;
+create policy "Users can view own profile"
+  on public.profiles for select
+  using (auth.jwt() ->> 'sub' = clerk_user_id);
+
+drop policy if exists "Users can view own assets" on public.uploaded_assets;
+create policy "Users can view own assets"
+  on public.uploaded_assets for select
+  using (
+    user_id in (select id from public.profiles where clerk_user_id = auth.jwt() ->> 'sub')
+  );
+
+drop policy if exists "Users can view own sessions" on public.stream_sessions;
+create policy "Users can view own sessions"
+  on public.stream_sessions for select
+  using (
+    user_id in (select id from public.profiles where clerk_user_id = auth.jwt() ->> 'sub')
+  );
+
+-- ----------------------------------------------------------------------------
+-- 9. Supabase Storage Buckets
+-- ----------------------------------------------------------------------------
+insert into storage.buckets (id, name, public)
+values
+  ('goldstream-subjects', 'goldstream-subjects', false),
+  ('goldstream-backgrounds', 'goldstream-backgrounds', false)
+on conflict (id) do nothing;
