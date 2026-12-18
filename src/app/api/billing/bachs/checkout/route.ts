@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getGoldstreamSessionContext } from "@/lib/auth";
 import { getGoldstreamPricingTiers, type PlanId } from "@/lib/pricing";
-import { createBachsCheckoutSession } from "@/lib/bachs";
+import { createBachsCheckoutSession, getBachsConfig } from "@/lib/bachs";
 
 export const dynamic = "force-dynamic";
 
@@ -35,9 +35,31 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Plan not found." }, { status: 404 });
   }
 
-  const origin =
-    process.env.NEXT_PUBLIC_APP_URL?.trim().replace(/\/+$/, "") ||
-    req.nextUrl.origin;
+  const forwardedHost = req.headers.get("x-forwarded-host")?.trim();
+  const forwardedProto = req.headers.get("x-forwarded-proto")?.trim() || "https";
+  const reqOrigin = forwardedHost
+    ? `${forwardedProto}://${forwardedHost}`
+    : req.headers.get("origin")?.trim() || req.nextUrl.origin;
+
+  const envAppUrl = process.env.NEXT_PUBLIC_APP_URL?.trim().replace(/\/+$/, "");
+  const isLocalOrigin = (u: string) =>
+    /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(u);
+
+  const bachs = getBachsConfig();
+  let origin =
+    reqOrigin && !isLocalOrigin(reqOrigin)
+      ? reqOrigin
+      : envAppUrl && !isLocalOrigin(envAppUrl)
+      ? envAppUrl
+      : reqOrigin || envAppUrl || "https://goldstream-peach.vercel.app";
+
+  // Live Bachs keys reject localhost success_url/cancel_url
+  if (!bachs.sandbox && isLocalOrigin(origin)) {
+    origin =
+      (process.env.VERCEL_PROJECT_PRODUCTION_URL
+        ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`
+        : null) || "https://goldstream-peach.vercel.app";
+  }
 
   try {
     const session = await createBachsCheckoutSession({

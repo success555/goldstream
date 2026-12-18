@@ -113,30 +113,36 @@ export async function getGoldstreamSessionContext(
     sessionClaims?.metadata as { role?: string } | undefined
   )?.role;
 
+  let user: Awaited<ReturnType<typeof currentUser>> = null;
   try {
-    let user = await currentUser();
-    if (!user) {
+    user = await currentUser();
+  } catch {
+    user = null;
+  }
+
+  if (!user) {
+    try {
       const client = getGoldstreamClerkClient();
       user = await client.users.getUser(userId);
+    } catch {
+      user = null;
     }
+  }
 
-    if (user) {
-      primaryEmail =
-        user.emailAddresses?.find((e) => e.id === user.primaryEmailAddressId)
-          ?.emailAddress ||
-        user.emailAddresses?.[0]?.emailAddress ||
-        "";
-      fullName =
-        [user.firstName, user.lastName].filter(Boolean).join(" ") ||
-        user.username ||
-        null;
-      imageUrl = user.imageUrl ?? null;
-      metaRole =
-        (user.publicMetadata as { role?: string } | undefined)?.role ??
-        metaRole;
-    }
-  } catch {
-    // Keep signedIn: true even if Clerk backend lookup fails transiently
+  if (user) {
+    primaryEmail =
+      user.emailAddresses?.find((e) => e.id === user.primaryEmailAddressId)
+        ?.emailAddress ||
+      user.emailAddresses?.[0]?.emailAddress ||
+      "";
+    fullName =
+      [user.firstName, user.lastName].filter(Boolean).join(" ") ||
+      user.username ||
+      null;
+    imageUrl = user.imageUrl ?? null;
+    metaRole =
+      (user.publicMetadata as { role?: string } | undefined)?.role ??
+      metaRole;
   }
 
   const isAdmin = metaRole === "admin";

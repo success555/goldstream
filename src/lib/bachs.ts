@@ -88,6 +88,7 @@ export async function createBachsCheckoutSession(params: {
   const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
   if (!res.ok) {
     const message =
+      (typeof data.detail === "string" && data.detail) ||
       (typeof data.message === "string" && data.message) ||
       (typeof data.error === "string" && data.error) ||
       `Bachs API returned HTTP ${res.status}`;
