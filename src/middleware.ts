@@ -1,4 +1,9 @@
-import { NextResponse, type NextRequest, type NextFetchEvent } from "next/server";
+import {
+  NextResponse,
+  type NextMiddleware,
+  type NextRequest,
+  type NextFetchEvent,
+} from "next/server";
 import { clerkMiddleware, createRouteMatcher } from "@clerk/nextjs/server";
 
 const isPublicRoute = createRouteMatcher([
@@ -11,26 +16,55 @@ const isPublicRoute = createRouteMatcher([
   "/api/vidu/obs/(.*)",
 ]);
 
-const activeClerkMiddleware = clerkMiddleware(async (auth, req) => {
-  if (!isPublicRoute(req)) {
-    const { userId } = await auth();
-    // Keep proxy usable in demo/admin mode; protect storage & email APIs when signed out
-    if (!userId && (req.nextUrl.pathname.startsWith("/api/storage") || req.nextUrl.pathname.startsWith("/api/email"))) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    }
-  }
-  return NextResponse.next();
-});
+let cachedClerkHandler: NextMiddleware | null = null;
+let cachedKeySignature = "";
 
-export default function middleware(req: NextRequest, event: NextFetchEvent) {
-  const clerkReady = Boolean(
-    process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY?.trim() &&
-      process.env.CLERK_SECRET_KEY?.trim()
-  );
+function getClerkHandler(publishableKey: string, secretKey: string): NextMiddleware {
+  const sig = `${publishableKey}:${secretKey.slice(0, 12)}`;
+  if (!cachedClerkHandler || cachedKeySignature !== sig) {
+    cachedKeySignature = sig;
+    cachedClerkHandler = clerkMiddleware(
+      async (auth, req) => {
+        if (!isPublicRoute(req)) {
+          const { userId } = await auth();
+          if (
+            !userId &&
+            (req.nextUrl.pathname.startsWith("/api/storage") ||
+              req.nextUrl.pathname.startsWith("/api/email"))
+          ) {
+            return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+          }
+        }
+        return NextResponse.next();
+      },
+      {
+        publishableKey,
+        secretKey,
+      }
+    );
+  }
+  return cachedClerkHandler;
+}
+
+export default async function middleware(
+  req: NextRequest,
+  event: NextFetchEvent
+) {
+  const pk = process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY?.trim() || "";
+  const sk = process.env.CLERK_SECRET_KEY?.trim() || "";
+  const clerkReady = /^pk_(test|live)_/.test(pk) && /^sk_(test|live)_/.test(sk);
+
   if (!clerkReady) {
     return NextResponse.next();
   }
-  return activeClerkMiddleware(req, event);
+
+  try {
+    const handler = getClerkHandler(pk, sk);
+    return await handler(req, event);
+  } catch (err) {
+    console.error("Clerk middleware error:", err);
+    return NextResponse.next();
+  }
 }
 
 export const config = {

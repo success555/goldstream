@@ -3,10 +3,9 @@ import { syncProfileToSupabase, type ProfileRecord } from "@/lib/supabase";
 import { sendGoldstreamEmail } from "@/lib/resend";
 
 export function isClerkConfigured(): boolean {
-  return Boolean(
-    process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY?.trim() &&
-      process.env.CLERK_SECRET_KEY?.trim()
-  );
+  const pk = process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY?.trim() || "";
+  const sk = process.env.CLERK_SECRET_KEY?.trim() || "";
+  return /^pk_(test|live)_/.test(pk) && /^sk_(test|live)_/.test(sk);
 }
 
 export function isEmailAdmin(email: string | null | undefined): boolean {
