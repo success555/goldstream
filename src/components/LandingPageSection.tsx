@@ -358,6 +358,15 @@ export function LandingPageSection({ onViewPricing }: LandingPageSectionProps) {
             Sign In
           </Link>
         </div>
+        <div className="mt-5 flex items-center justify-center gap-5 text-xs text-zinc-400">
+          <Link href="/privacy" className="underline-offset-4 hover:text-amber-300 hover:underline">
+            Privacy Policy
+          </Link>
+          <span>&bull;</span>
+          <Link href="/disclaimer" className="underline-offset-4 hover:text-amber-300 hover:underline">
+            Industry Disclaimer
+          </Link>
+        </div>
       </section>
     </div>
   );
