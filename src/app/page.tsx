@@ -68,7 +68,8 @@ function HomePageInner() {
         } else if (requestedTab && requestedTab !== "landing") {
           setActiveTab(requestedTab);
         } else {
-          setActiveTab("overview");
+          // Land signed-in admins on Live Studio by default too (Overview remains in nav)
+          setActiveTab("studio");
         }
       })
       .catch(() => {});
