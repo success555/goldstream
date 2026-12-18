@@ -8,6 +8,7 @@ import { Navbar, type AppTab } from "@/components/Navbar";
 import { OverviewSection } from "@/components/OverviewSection";
 import { StudioSection } from "@/components/StudioSection";
 import { PricingSection } from "@/components/PricingSection";
+import { UsersSection } from "@/components/UsersSection";
 import { ApiDocsSection } from "@/components/ApiDocsSection";
 import { WebSocketLabSection } from "@/components/WebSocketLabSection";
 import { SettingsModal } from "@/components/SettingsModal";
@@ -21,7 +22,8 @@ function HomePageInner() {
   const [demoMode, setDemoMode] = useState(true);
   const [hasServerKey, setHasServerKey] = useState(false);
 
-  const [isAdmin, setIsAdmin] = useState(true);
+  const [realIsAdmin, setRealIsAdmin] = useState(true);
+  const [previewAsUser, setPreviewAsUser] = useState(false);
   const [clerkConfigured, setClerkConfigured] = useState(false);
   const [signedIn, setSignedIn] = useState(false);
   const [supabaseConfigured, setSupabaseConfigured] = useState(false);
@@ -54,7 +56,7 @@ function HomePageInner() {
         setResendConfigured(Boolean(ctx?.resendConfigured));
 
         const adminFlag = Boolean(ctx?.isAdmin);
-        setIsAdmin(adminFlag);
+        setRealIsAdmin(adminFlag);
 
         if (!adminFlag) {
           setActiveTab(requestedTab === "pricing" ? "pricing" : "studio");
@@ -65,7 +67,19 @@ function HomePageInner() {
       .catch(() => {});
   }, [requestedTab]);
 
-  const showAuthGate = clerkConfigured && !signedIn && activeTab !== "pricing";
+  const effectiveAdmin = realIsAdmin && !previewAsUser;
+  const showAuthGate =
+    clerkConfigured && !signedIn && activeTab !== "pricing";
+
+  const handleTogglePreviewAsUser = () => {
+    const next = !previewAsUser;
+    setPreviewAsUser(next);
+    if (next) {
+      setActiveTab("studio");
+    } else {
+      setActiveTab("overview");
+    }
+  };
 
   return (
     <div className="gold-grid-bg min-h-screen pb-20 md:pb-8">
@@ -74,7 +88,10 @@ function HomePageInner() {
         onSelectTab={setActiveTab}
         demoMode={demoMode}
         hasServerKey={hasServerKey}
-        isAdmin={isAdmin}
+        isAdmin={effectiveAdmin}
+        realIsAdmin={realIsAdmin}
+        previewAsUser={previewAsUser}
+        onTogglePreviewAsUser={handleTogglePreviewAsUser}
         clerkConfigured={clerkConfigured}
         signedIn={signedIn}
         onOpenSettings={() => setSettingsOpen(true)}
@@ -132,11 +149,11 @@ function HomePageInner() {
           </section>
         ) : (
           <>
-            {activeTab === "overview" && isAdmin && (
+            {activeTab === "overview" && effectiveAdmin && (
               <OverviewSection onNavigate={setActiveTab} />
             )}
             {(activeTab === "studio" ||
-              (!isAdmin && activeTab !== "pricing")) && (
+              (!effectiveAdmin && activeTab !== "pricing")) && (
               <StudioSection
                 demoMode={demoMode}
                 customToken={customToken}
@@ -146,14 +163,22 @@ function HomePageInner() {
             {activeTab === "pricing" && (
               <PricingSection onNavigate={setActiveTab} />
             )}
-            {activeTab === "docs" && isAdmin && (
+            {activeTab === "users" && effectiveAdmin && (
+              <UsersSection
+                onPreviewUserView={() => {
+                  setPreviewAsUser(true);
+                  setActiveTab("studio");
+                }}
+              />
+            )}
+            {activeTab === "docs" && effectiveAdmin && (
               <ApiDocsSection
                 demoMode={demoMode}
                 customToken={customToken}
                 customHost={customHost}
               />
             )}
-            {activeTab === "websocket" && isAdmin && (
+            {activeTab === "websocket" && effectiveAdmin && (
               <WebSocketLabSection demoMode={demoMode} />
             )}
           </>

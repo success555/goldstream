@@ -9,16 +9,22 @@ import {
   Radio,
   Layers,
   Settings,
-  ExternalLink,
   Activity,
   CreditCard,
   LogIn,
   UserPlus,
   Shield,
+  Users,
+  Eye,
 } from "lucide-react";
-import { VIDU_DOC_SOURCE } from "@/lib/vidu-docs";
 
-export type AppTab = "overview" | "studio" | "pricing" | "docs" | "websocket";
+export type AppTab =
+  | "overview"
+  | "studio"
+  | "pricing"
+  | "users"
+  | "docs"
+  | "websocket";
 
 interface NavbarProps {
   activeTab: AppTab;
@@ -26,6 +32,9 @@ interface NavbarProps {
   demoMode: boolean;
   hasServerKey: boolean;
   isAdmin: boolean;
+  realIsAdmin: boolean;
+  previewAsUser: boolean;
+  onTogglePreviewAsUser: () => void;
   clerkConfigured: boolean;
   signedIn: boolean;
   onOpenSettings: () => void;
@@ -41,8 +50,9 @@ const ALL_NAV_ITEMS: {
   { id: "overview", label: "Overview", shortLabel: "Home", adminOnly: true, icon: Layers },
   { id: "studio", label: "Live Studio", shortLabel: "Studio", icon: Sparkles },
   { id: "pricing", label: "Pricing", shortLabel: "Pricing", icon: CreditCard },
+  { id: "users", label: "Users", shortLabel: "Users", adminOnly: true, icon: Users },
   { id: "docs", label: "API Docs", shortLabel: "Docs", adminOnly: true, icon: BookOpen },
-  { id: "websocket", label: "WebSocket Lab", shortLabel: "WS Lab", adminOnly: true, icon: Radio },
+  { id: "websocket", label: "WS Lab", shortLabel: "WS Lab", adminOnly: true, icon: Radio },
 ];
 
 export function Navbar({
@@ -51,6 +61,9 @@ export function Navbar({
   demoMode,
   hasServerKey,
   isAdmin,
+  realIsAdmin,
+  previewAsUser,
+  onTogglePreviewAsUser,
   clerkConfigured,
   signedIn,
   onOpenSettings,
@@ -63,7 +76,7 @@ export function Navbar({
     <>
       {/* Top Header (Desktop + Mobile) */}
       <header className="sticky top-0 z-40 border-b border-white/10 bg-[#09090b]/85 backdrop-blur-xl">
-        <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-3 px-4 sm:px-6 lg:px-8">
+        <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-2 px-3 sm:px-6 lg:px-8">
           {/* Brand */}
           <button
             type="button"
@@ -85,7 +98,7 @@ export function Navbar({
                   </span>
                 )}
               </div>
-              <p className="hidden text-[11px] text-zinc-400 sm:block">
+              <p className="hidden text-[11px] text-zinc-400 xl:block">
                 Real-Time Camera Stream Editing
               </p>
             </div>
@@ -104,13 +117,13 @@ export function Navbar({
                   key={item.id}
                   type="button"
                   onClick={() => onSelectTab(item.id)}
-                  className={`flex items-center gap-2 rounded-full px-4 py-1.5 text-sm font-medium transition-all ${
+                  className={`flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium transition-all lg:px-3.5 lg:text-sm ${
                     isActive
                       ? "bg-gradient-to-r from-amber-400 to-amber-500 text-zinc-950 shadow-sm"
                       : "text-zinc-300 hover:bg-white/5 hover:text-white"
                   }`}
                 >
-                  <Icon className="h-4 w-4" />
+                  <Icon className="h-3.5 w-3.5 lg:h-4 lg:w-4" />
                   {item.label}
                 </button>
               );
@@ -118,12 +131,30 @@ export function Navbar({
           </nav>
 
           {/* Right Action Controls */}
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5 sm:gap-2">
+            {realIsAdmin && (
+              <button
+                type="button"
+                onClick={onTogglePreviewAsUser}
+                className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-semibold transition ${
+                  previewAsUser
+                    ? "border-amber-500 bg-amber-500 text-zinc-950"
+                    : "border-white/10 bg-zinc-900 text-zinc-200 hover:border-amber-500/40"
+                }`}
+                title="Switch between Admin View and Regular User View"
+              >
+                <Eye className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">
+                  {previewAsUser ? "Back to Admin" : "User View"}
+                </span>
+              </button>
+            )}
+
             {isAdmin && (
               <button
                 type="button"
                 onClick={onOpenSettings}
-                className="flex min-h-[38px] items-center gap-2 rounded-full border border-white/10 bg-zinc-900/90 px-3 py-1.5 text-xs font-medium text-zinc-200 transition hover:border-amber-500/40 hover:bg-zinc-800"
+                className="flex min-h-[36px] items-center gap-2 rounded-full border border-white/10 bg-zinc-900/90 px-3 py-1.5 text-xs font-medium text-zinc-200 transition hover:border-amber-500/40 hover:bg-zinc-800"
                 title="Configure API Mode & Integrations"
               >
                 <span
@@ -135,10 +166,9 @@ export function Navbar({
                       : "bg-sky-400"
                   }`}
                 />
-                <span className="hidden sm:inline">
+                <span className="hidden lg:inline">
                   {demoMode ? "Demo Mode" : "Live API"}
                 </span>
-                <span className="sm:hidden">{demoMode ? "Demo" : "Live"}</span>
                 <Settings className="h-3.5 w-3.5 text-zinc-400" />
               </button>
             )}
@@ -149,35 +179,23 @@ export function Navbar({
                   <UserButton />
                 </div>
               ) : (
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-1.5">
                   <Link
                     href="/sign-in"
-                    className="inline-flex min-h-[38px] items-center gap-1.5 rounded-full border border-white/15 bg-zinc-900 px-3.5 py-1.5 text-xs font-semibold text-white transition hover:border-amber-500/40 hover:bg-zinc-800"
+                    className="inline-flex min-h-[36px] items-center gap-1.5 rounded-full border border-white/15 bg-zinc-900 px-3 py-1.5 text-xs font-semibold text-white transition hover:border-amber-500/40 hover:bg-zinc-800"
                   >
                     <LogIn className="h-3.5 w-3.5 text-amber-400" />
                     Sign In
                   </Link>
                   <Link
                     href="/sign-up"
-                    className="inline-flex min-h-[38px] items-center gap-1.5 rounded-full bg-gradient-to-r from-amber-400 to-amber-500 px-3.5 py-1.5 text-xs font-semibold text-zinc-950 transition hover:brightness-105"
+                    className="inline-flex min-h-[36px] items-center gap-1.5 rounded-full bg-gradient-to-r from-amber-400 to-amber-500 px-3 py-1.5 text-xs font-semibold text-zinc-950 transition hover:brightness-105"
                   >
                     <UserPlus className="h-3.5 w-3.5" />
                     Sign Up
                   </Link>
                 </div>
               ))}
-
-            {isAdmin && (
-              <a
-                href={VIDU_DOC_SOURCE}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="hidden min-h-[38px] items-center gap-1.5 rounded-full border border-amber-500/30 bg-amber-500/10 px-3.5 py-1.5 text-xs font-semibold text-amber-300 transition hover:bg-amber-500/20 lg:inline-flex"
-              >
-                Source Docs
-                <ExternalLink className="h-3.5 w-3.5" />
-              </a>
-            )}
           </div>
         </div>
       </header>
@@ -188,8 +206,8 @@ export function Navbar({
         className="pb-safe fixed inset-x-0 bottom-0 z-40 border-t border-white/10 bg-[#09090b]/95 backdrop-blur-xl md:hidden"
       >
         <div
-          className={`grid gap-1 px-1.5 py-1.5 ${
-            visibleItems.length <= 2 ? "grid-cols-2" : "grid-cols-5"
+          className={`grid gap-1 px-1 py-1.5 ${
+            visibleItems.length <= 2 ? "grid-cols-2" : "grid-cols-6"
           }`}
         >
           {visibleItems.map((item) => {
@@ -200,7 +218,7 @@ export function Navbar({
                 key={item.id}
                 type="button"
                 onClick={() => onSelectTab(item.id)}
-                className={`flex min-h-[48px] flex-col items-center justify-center gap-1 rounded-xl px-1 py-1.5 text-[11px] font-medium transition ${
+                className={`flex min-h-[48px] flex-col items-center justify-center gap-1 rounded-xl px-1 py-1.5 text-[10px] font-medium transition ${
                   isActive
                     ? "bg-amber-500/15 text-amber-300"
                     : "text-zinc-400 hover:text-zinc-200"
@@ -209,7 +227,7 @@ export function Navbar({
                 <Icon
                   className={`h-4 w-4 ${isActive ? "text-amber-400" : "text-zinc-400"}`}
                 />
-                <span>{item.shortLabel}</span>
+                <span className="truncate">{item.shortLabel}</span>
               </button>
             );
           })}
