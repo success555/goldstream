@@ -16,9 +16,11 @@ import {
   Shield,
   Users,
   Eye,
+  Home,
 } from "lucide-react";
 
 export type AppTab =
+  | "landing"
   | "overview"
   | "studio"
   | "pricing"
@@ -40,21 +42,6 @@ interface NavbarProps {
   onOpenSettings: () => void;
 }
 
-const ALL_NAV_ITEMS: {
-  id: AppTab;
-  label: string;
-  shortLabel: string;
-  adminOnly?: boolean;
-  icon: React.ComponentType<{ className?: string }>;
-}[] = [
-  { id: "overview", label: "Overview", shortLabel: "Home", adminOnly: true, icon: Layers },
-  { id: "studio", label: "Live Studio", shortLabel: "Studio", icon: Sparkles },
-  { id: "pricing", label: "Pricing", shortLabel: "Pricing", icon: CreditCard },
-  { id: "users", label: "Users", shortLabel: "Users", adminOnly: true, icon: Users },
-  { id: "docs", label: "API Docs", shortLabel: "Docs", adminOnly: true, icon: BookOpen },
-  { id: "websocket", label: "WS Lab", shortLabel: "WS Lab", adminOnly: true, icon: Radio },
-];
-
 export function Navbar({
   activeTab,
   onSelectTab,
@@ -68,9 +55,29 @@ export function Navbar({
   signedIn,
   onOpenSettings,
 }: NavbarProps) {
-  const visibleItems = ALL_NAV_ITEMS.filter(
-    (item) => !item.adminOnly || isAdmin
-  );
+  const visibleItems: {
+    id: AppTab;
+    label: string;
+    shortLabel: string;
+    icon: React.ComponentType<{ className?: string }>;
+  }[] = !signedIn
+    ? [
+        { id: "landing", label: "Home", shortLabel: "Home", icon: Home },
+        { id: "pricing", label: "Pricing", shortLabel: "Pricing", icon: CreditCard },
+      ]
+    : isAdmin
+    ? [
+        { id: "overview", label: "Overview", shortLabel: "Home", icon: Layers },
+        { id: "studio", label: "Live Studio", shortLabel: "Studio", icon: Sparkles },
+        { id: "pricing", label: "Pricing", shortLabel: "Pricing", icon: CreditCard },
+        { id: "users", label: "Users", shortLabel: "Users", icon: Users },
+        { id: "docs", label: "API Docs", shortLabel: "Docs", icon: BookOpen },
+        { id: "websocket", label: "WS Lab", shortLabel: "WS Lab", icon: Radio },
+      ]
+    : [
+        { id: "studio", label: "Live Studio", shortLabel: "Studio", icon: Sparkles },
+        { id: "pricing", label: "Pricing", shortLabel: "Pricing", icon: CreditCard },
+      ];
 
   return (
     <>
@@ -80,7 +87,9 @@ export function Navbar({
           {/* Brand */}
           <button
             type="button"
-            onClick={() => onSelectTab(isAdmin ? "overview" : "studio")}
+            onClick={() =>
+              onSelectTab(!signedIn ? "landing" : isAdmin ? "overview" : "studio")
+            }
             className="flex items-center gap-2.5 text-left focus:outline-none"
           >
             <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-amber-400 via-amber-500 to-orange-600 shadow-lg shadow-amber-500/20">
@@ -132,7 +141,7 @@ export function Navbar({
 
           {/* Right Action Controls */}
           <div className="flex items-center gap-1.5 sm:gap-2">
-            {realIsAdmin && (
+            {realIsAdmin && signedIn && (
               <button
                 type="button"
                 onClick={onTogglePreviewAsUser}
@@ -150,7 +159,7 @@ export function Navbar({
               </button>
             )}
 
-            {isAdmin && (
+            {isAdmin && signedIn && (
               <button
                 type="button"
                 onClick={onOpenSettings}
@@ -173,29 +182,28 @@ export function Navbar({
               </button>
             )}
 
-            {clerkConfigured &&
-              (signedIn ? (
-                <div className="flex items-center">
-                  <UserButton />
-                </div>
-              ) : (
-                <div className="flex items-center gap-1.5">
-                  <Link
-                    href="/sign-in"
-                    className="inline-flex min-h-[36px] items-center gap-1.5 rounded-full border border-white/15 bg-zinc-900 px-3 py-1.5 text-xs font-semibold text-white transition hover:border-amber-500/40 hover:bg-zinc-800"
-                  >
-                    <LogIn className="h-3.5 w-3.5 text-amber-400" />
-                    Sign In
-                  </Link>
-                  <Link
-                    href="/sign-up"
-                    className="inline-flex min-h-[36px] items-center gap-1.5 rounded-full bg-gradient-to-r from-amber-400 to-amber-500 px-3 py-1.5 text-xs font-semibold text-zinc-950 transition hover:brightness-105"
-                  >
-                    <UserPlus className="h-3.5 w-3.5" />
-                    Sign Up
-                  </Link>
-                </div>
-              ))}
+            {signedIn && clerkConfigured ? (
+              <div className="flex items-center">
+                <UserButton />
+              </div>
+            ) : (
+              <div className="flex items-center gap-1.5">
+                <Link
+                  href="/sign-in"
+                  className="inline-flex min-h-[36px] items-center gap-1.5 rounded-full border border-white/15 bg-zinc-900 px-3 py-1.5 text-xs font-semibold text-white transition hover:border-amber-500/40 hover:bg-zinc-800"
+                >
+                  <LogIn className="h-3.5 w-3.5 text-amber-400" />
+                  Sign In
+                </Link>
+                <Link
+                  href="/sign-up"
+                  className="inline-flex min-h-[36px] items-center gap-1.5 rounded-full bg-gradient-to-r from-amber-400 to-amber-500 px-3 py-1.5 text-xs font-semibold text-zinc-950 transition hover:brightness-105"
+                >
+                  <UserPlus className="h-3.5 w-3.5" />
+                  Sign Up
+                </Link>
+              </div>
+            )}
           </div>
         </div>
       </header>

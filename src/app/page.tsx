@@ -1,10 +1,9 @@
 "use client";
 
 import React, { Suspense, useEffect, useState } from "react";
-import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { LogIn, UserPlus, Sparkles, ShieldCheck, ArrowRight } from "lucide-react";
 import { Navbar, type AppTab } from "@/components/Navbar";
+import { LandingPageSection } from "@/components/LandingPageSection";
 import { OverviewSection } from "@/components/OverviewSection";
 import { StudioSection } from "@/components/StudioSection";
 import { PricingSection } from "@/components/PricingSection";
@@ -19,7 +18,7 @@ function HomePageInner() {
   const requestedTab = searchParams.get("tab") as AppTab | null;
 
   const [activeTab, setActiveTab] = useState<AppTab>(
-    requestedTab === "pricing" ? "pricing" : "studio"
+    requestedTab === "pricing" ? "pricing" : "landing"
   );
   const [demoMode, setDemoMode] = useState(true);
   const [hasServerKey, setHasServerKey] = useState(false);
@@ -53,16 +52,20 @@ function HomePageInner() {
       .then((res) => res.json())
       .then((ctx) => {
         setClerkConfigured(Boolean(ctx?.clerkConfigured));
-        setSignedIn(Boolean(ctx?.signedIn));
+        const isSignedIn = Boolean(ctx?.signedIn);
+        setSignedIn(isSignedIn);
         setSupabaseConfigured(Boolean(ctx?.supabaseConfigured));
         setResendConfigured(Boolean(ctx?.resendConfigured));
 
-        const adminFlag = Boolean(ctx?.signedIn && ctx?.isAdmin);
+        const adminFlag = Boolean(isSignedIn && ctx?.isAdmin);
         setRealIsAdmin(adminFlag);
 
-        if (!adminFlag) {
+        if (!isSignedIn) {
+          setActiveTab(requestedTab === "pricing" ? "pricing" : "landing");
+        } else if (!adminFlag) {
+          // Signed-in regular users go straight to Live Studio
           setActiveTab(requestedTab === "pricing" ? "pricing" : "studio");
-        } else if (requestedTab) {
+        } else if (requestedTab && requestedTab !== "landing") {
           setActiveTab(requestedTab);
         } else {
           setActiveTab("overview");
@@ -72,8 +75,6 @@ function HomePageInner() {
   }, [requestedTab]);
 
   const effectiveAdmin = realIsAdmin && !previewAsUser;
-  const showAuthGate =
-    clerkConfigured && !signedIn && activeTab !== "pricing";
 
   const handleTogglePreviewAsUser = () => {
     const next = !previewAsUser;
@@ -102,55 +103,12 @@ function HomePageInner() {
       />
 
       <main className="mx-auto max-w-7xl px-4 pt-6 sm:px-6 lg:px-8">
-        {showAuthGate ? (
-          <section className="mx-auto my-6 max-w-2xl rounded-3xl border border-white/10 bg-[#111216] p-6 text-center shadow-2xl sm:p-10">
-            <div className="mx-auto inline-flex items-center gap-2 rounded-full border border-amber-500/30 bg-amber-500/10 px-3 py-1 text-xs font-semibold text-amber-300">
-              <Sparkles className="h-3.5 w-3.5" />
-              Goldstream Account Required
-            </div>
-
-            <h1 className="mt-4 text-2xl font-extrabold tracking-tight text-white sm:text-3xl">
-              Sign In or Create Your Goldstream Account
-            </h1>
-            <p className="mx-auto mt-2 max-w-lg text-xs leading-relaxed text-zinc-400 sm:text-sm">
-              Authenticate with <strong>Clerk</strong> to launch the{" "}
-              <strong>Live Camera &rarr; Image Studio</strong>, upload your subject and background
-              images, and generate your OBS display stream link.
-            </p>
-
-            <div className="mt-6 flex flex-col justify-center gap-3 sm:flex-row">
-              <Link
-                href="/sign-up"
-                className="inline-flex min-h-[46px] items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-amber-400 to-amber-500 px-6 py-3 text-sm font-semibold text-zinc-950 shadow-lg shadow-amber-500/20 transition hover:brightness-105"
-              >
-                <UserPlus className="h-4 w-4" />
-                Create Account (Sign Up)
-              </Link>
-
-              <Link
-                href="/sign-in"
-                className="inline-flex min-h-[46px] items-center justify-center gap-2 rounded-xl border border-white/15 bg-zinc-900 px-6 py-3 text-sm font-semibold text-white transition hover:border-amber-500/40 hover:bg-zinc-800"
-              >
-                <LogIn className="h-4 w-4 text-amber-400" />
-                Sign In to Studio
-              </Link>
-            </div>
-
-            <div className="mt-6 flex flex-wrap items-center justify-center gap-4 border-t border-white/10 pt-5 text-xs text-zinc-400">
-              <span className="inline-flex items-center gap-1.5">
-                <ShieldCheck className="h-4 w-4 text-emerald-400" />
-                Redirects straight to Live Studio after login
-              </span>
-              <button
-                type="button"
-                onClick={() => setActiveTab("pricing")}
-                className="inline-flex items-center gap-1 font-semibold text-amber-300 hover:text-amber-200"
-              >
-                View Monthly Plans
-                <ArrowRight className="h-3.5 w-3.5" />
-              </button>
-            </div>
-          </section>
+        {!signedIn ? (
+          activeTab === "pricing" ? (
+            <PricingSection onNavigate={setActiveTab} />
+          ) : (
+            <LandingPageSection onViewPricing={() => setActiveTab("pricing")} />
+          )
         ) : (
           <>
             {activeTab === "overview" && effectiveAdmin && (
