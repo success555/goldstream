@@ -8,21 +8,36 @@ import {
   User as UserIcon,
   Coins,
   AlertCircle,
+  CheckCircle2,
   Loader2,
   Eye,
+  Plus,
+  Minus,
+  Search,
 } from "lucide-react";
 import type { AdminUserItem } from "@/app/api/admin/users/route";
 
 interface UsersSectionProps {
   onPreviewUserView: () => void;
+  onCreditsUpdated?: () => void;
 }
 
-export function UsersSection({ onPreviewUserView }: UsersSectionProps) {
+export function UsersSection({
+  onPreviewUserView,
+  onCreditsUpdated,
+}: UsersSectionProps) {
   const [users, setUsers] = useState<AdminUserItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [actionFeedback, setActionFeedback] = useState<{
+    type: "success" | "error";
+    message: string;
+  } | null>(null);
   const [supabaseWarning, setSupabaseWarning] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [creditAmounts, setCreditAmounts] = useState<Record<string, string>>({});
+  const [creditNotes, setCreditNotes] = useState<Record<string, string>>({});
 
   const loadUsers = useCallback(async () => {
     setLoading(true);
@@ -48,27 +63,90 @@ export function UsersSection({ onPreviewUserView }: UsersSectionProps) {
   }, [loadUsers]);
 
   const handleAction = async (
-    clerkUserId: string,
+    user: AdminUserItem,
     payload: {
       role?: "admin" | "user";
       plan?: "standard" | "premium" | "ultimate";
-      addCredits?: number;
+      creditAction?: "fund" | "deduct";
+      amount?: number;
+      notes?: string;
     }
   ) => {
-    setBusyId(clerkUserId);
+    setBusyId(user.clerkUserId);
+    setActionFeedback(null);
     try {
       const res = await fetch("/api/admin/users", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ clerkUserId, ...payload }),
+        body: JSON.stringify({ clerkUserId: user.clerkUserId, ...payload }),
       });
-      if (res.ok) {
-        await loadUsers();
+      const data = await res.json().catch(() => ({}));
+
+      if (!res.ok) {
+        setActionFeedback({
+          type: "error",
+          message: data?.error || "Failed to update user account.",
+        });
+        return;
       }
+
+      const label = user.email || user.fullName || user.clerkUserId;
+      if (payload.creditAction === "fund" && typeof data.creditsBalance === "number") {
+        setActionFeedback({
+          type: "success",
+          message: `Funded +${(payload.amount ?? 0).toLocaleString()} credits to ${label} (New balance: ${data.creditsBalance.toLocaleString()} credits).`,
+        });
+      } else if (
+        payload.creditAction === "deduct" &&
+        typeof data.creditsBalance === "number"
+      ) {
+        setActionFeedback({
+          type: "success",
+          message: `Deducted -${(payload.amount ?? 0).toLocaleString()} credits from ${label} (New balance: ${data.creditsBalance.toLocaleString()} credits).`,
+        });
+      } else if (payload.plan) {
+        setActionFeedback({
+          type: "success",
+          message: `Assigned ${payload.plan} plan to ${label}${
+            typeof data.creditsBalance === "number"
+              ? ` (Balance: ${data.creditsBalance.toLocaleString()} credits)`
+              : ""
+          }.`,
+        });
+      } else if (payload.role) {
+        setActionFeedback({
+          type: "success",
+          message: `Updated ${label} role to ${payload.role}.`,
+        });
+      }
+
+      await loadUsers();
+      onCreditsUpdated?.();
+    } catch (err) {
+      setActionFeedback({
+        type: "error",
+        message: err instanceof Error ? err.message : "Network error",
+      });
     } finally {
       setBusyId(null);
     }
   };
+
+  const getAmountForUser = (clerkUserId: string) => {
+    const raw = creditAmounts[clerkUserId] ?? "100";
+    const parsed = Math.trunc(Number(raw));
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+  };
+
+  const filteredUsers = users.filter((u) => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      u.email.toLowerCase().includes(q) ||
+      (u.fullName || "").toLowerCase().includes(q) ||
+      u.clerkUserId.toLowerCase().includes(q)
+    );
+  });
 
   return (
     <div className="space-y-6 pb-12">
@@ -78,11 +156,11 @@ export function UsersSection({ onPreviewUserView }: UsersSectionProps) {
           <div className="flex items-center gap-2">
             <Users className="h-5 w-5 text-amber-400" />
             <h1 className="text-xl font-bold text-white sm:text-2xl">
-              Users &amp; Access Management
+              Users &amp; Account Credits
             </h1>
           </div>
           <p className="mt-1 text-xs text-zinc-400 sm:text-sm">
-            View signed-up Clerk &amp; Supabase users, assign paid plans, adjust credits, or preview the regular User page.
+            Fund accounts, deduct credits from balances, assign paid plans, or manage admin roles.
           </p>
         </div>
 
@@ -93,7 +171,7 @@ export function UsersSection({ onPreviewUserView }: UsersSectionProps) {
             className="inline-flex min-h-[40px] items-center gap-2 rounded-xl border border-amber-500/40 bg-amber-500/15 px-3.5 py-2 text-xs font-semibold text-amber-300 transition hover:bg-amber-500/25"
           >
             <Eye className="h-4 w-4" />
-            Preview User View (Dashboard)
+            Preview User View
           </button>
 
           <button
@@ -108,6 +186,18 @@ export function UsersSection({ onPreviewUserView }: UsersSectionProps) {
         </div>
       </div>
 
+      {/* Search Bar */}
+      <div className="relative">
+        <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-400" />
+        <input
+          type="text"
+          value={searchQuery}
+          onChange={(e) => setSearchQuery(e.target.value)}
+          placeholder="Search user by email, name, or Clerk ID..."
+          className="w-full rounded-xl border border-white/10 bg-[#111216] py-2.5 pl-10 pr-4 text-xs text-white placeholder:text-zinc-500 focus:border-amber-500/60 focus:outline-none sm:text-sm"
+        />
+      </div>
+
       {supabaseWarning && (
         <div className="flex items-start gap-2.5 rounded-2xl border border-amber-500/30 bg-amber-500/10 p-4 text-xs text-amber-200">
           <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
@@ -117,6 +207,23 @@ export function UsersSection({ onPreviewUserView }: UsersSectionProps) {
               Showing users from Clerk. Run <code>supabase/schema.sql</code> in your Supabase SQL Editor to store plans &amp; credits ({supabaseWarning}).
             </p>
           </div>
+        </div>
+      )}
+
+      {actionFeedback && (
+        <div
+          className={`flex items-start gap-2 rounded-2xl border p-4 text-xs ${
+            actionFeedback.type === "success"
+              ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
+              : "border-rose-500/30 bg-rose-500/10 text-rose-300"
+          }`}
+        >
+          {actionFeedback.type === "success" ? (
+            <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />
+          ) : (
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+          )}
+          <span>{actionFeedback.message}</span>
         </div>
       )}
 
@@ -132,17 +239,21 @@ export function UsersSection({ onPreviewUserView }: UsersSectionProps) {
           <Loader2 className="mr-2 h-4 w-4 animate-spin text-amber-400" />
           Loading users...
         </div>
-      ) : users.length === 0 ? (
+      ) : filteredUsers.length === 0 ? (
         <div className="rounded-2xl border border-white/10 bg-[#111216] p-10 text-center">
-          <p className="text-sm font-semibold text-white">No users found yet</p>
+          <p className="text-sm font-semibold text-white">No users found</p>
           <p className="mt-1 text-xs text-zinc-400">
-            Users will appear here as soon as they sign up with Clerk (or when Clerk keys are active in this environment).
+            Users will appear here as soon as they sign up with Clerk.
           </p>
         </div>
       ) : (
         <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-          {users.map((u) => {
+          {filteredUsers.map((u) => {
             const isBusy = busyId === u.clerkUserId;
+            const amountValue = creditAmounts[u.clerkUserId] ?? "100";
+            const parsedAmount = getAmountForUser(u.clerkUserId);
+            const noteValue = creditNotes[u.clerkUserId] ?? "";
+
             return (
               <div
                 key={u.clerkUserId}
@@ -180,7 +291,9 @@ export function UsersSection({ onPreviewUserView }: UsersSectionProps) {
                       </p>
                     </div>
                     <div>
-                      <p className="text-[10px] uppercase text-zinc-500">Credits</p>
+                      <p className="text-[10px] uppercase text-zinc-500">
+                        Credit Balance
+                      </p>
                       <p className="mt-0.5 flex items-center gap-1 font-mono font-semibold text-amber-300">
                         <Coins className="h-3 w-3" />
                         {u.creditsBalance.toLocaleString()}
@@ -189,45 +302,128 @@ export function UsersSection({ onPreviewUserView }: UsersSectionProps) {
                   </div>
                 </div>
 
-                <div className="mt-4 space-y-2 border-t border-white/10 pt-3">
-                  <div className="grid grid-cols-3 gap-1.5">
-                    {(["standard", "premium", "ultimate"] as const).map((plan) => (
+                {/* Fund & Deduct Credit Controls */}
+                <div className="mt-4 space-y-2.5 border-t border-white/10 pt-3">
+                  <div className="rounded-xl border border-white/10 bg-zinc-950/90 p-3">
+                    <div className="mb-2 flex items-center justify-between">
+                      <span className="text-[11px] font-semibold text-zinc-200">
+                        Fund / Deduct Credits
+                      </span>
+                      <div className="flex gap-1">
+                        {[100, 500, 1000].map((preset) => (
+                          <button
+                            key={preset}
+                            type="button"
+                            onClick={() =>
+                              setCreditAmounts((prev) => ({
+                                ...prev,
+                                [u.clerkUserId]: String(preset),
+                              }))
+                            }
+                            className="rounded-md border border-white/10 bg-white/5 px-1.5 py-0.5 text-[10px] font-mono text-zinc-300 hover:border-amber-500/40 hover:text-amber-300"
+                          >
+                            {preset}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <input
+                        type="number"
+                        min={1}
+                        step={1}
+                        value={amountValue}
+                        onChange={(e) =>
+                          setCreditAmounts((prev) => ({
+                            ...prev,
+                            [u.clerkUserId]: e.target.value,
+                          }))
+                        }
+                        placeholder="Amount"
+                        className="w-full rounded-lg border border-white/15 bg-[#111216] px-2.5 py-1.5 text-xs font-mono text-white focus:border-amber-400 focus:outline-none"
+                      />
+                      <input
+                        type="text"
+                        value={noteValue}
+                        onChange={(e) =>
+                          setCreditNotes((prev) => ({
+                            ...prev,
+                            [u.clerkUserId]: e.target.value,
+                          }))
+                        }
+                        placeholder="Note (optional)"
+                        className="w-full rounded-lg border border-white/15 bg-[#111216] px-2.5 py-1.5 text-xs text-white placeholder:text-zinc-500 focus:border-amber-400 focus:outline-none"
+                      />
+                    </div>
+
+                    <div className="mt-2 grid grid-cols-2 gap-1.5">
                       <button
-                        key={plan}
                         type="button"
-                        disabled={isBusy}
-                        onClick={() => handleAction(u.clerkUserId, { plan })}
-                        className="rounded-lg border border-white/10 bg-white/5 px-2 py-1.5 text-[10px] font-semibold capitalize text-zinc-200 transition hover:border-amber-500/40 hover:text-amber-300 disabled:opacity-50"
+                        disabled={isBusy || parsedAmount <= 0}
+                        onClick={() =>
+                          handleAction(u, {
+                            creditAction: "fund",
+                            amount: parsedAmount,
+                            notes: noteValue,
+                          })
+                        }
+                        className="inline-flex min-h-[34px] items-center justify-center gap-1 rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-1.5 text-xs font-semibold text-emerald-300 transition hover:bg-emerald-500/25 disabled:opacity-50"
                       >
-                        + {plan}
+                        <Plus className="h-3.5 w-3.5" />
+                        Fund
                       </button>
-                    ))}
+
+                      <button
+                        type="button"
+                        disabled={
+                          isBusy || parsedAmount <= 0 || u.creditsBalance <= 0
+                        }
+                        onClick={() =>
+                          handleAction(u, {
+                            creditAction: "deduct",
+                            amount: parsedAmount,
+                            notes: noteValue,
+                          })
+                        }
+                        className="inline-flex min-h-[34px] items-center justify-center gap-1 rounded-lg border border-rose-500/40 bg-rose-500/15 px-2.5 py-1.5 text-xs font-semibold text-rose-300 transition hover:bg-rose-500/25 disabled:opacity-50"
+                      >
+                        <Minus className="h-3.5 w-3.5" />
+                        Deduct
+                      </button>
+                    </div>
                   </div>
 
-                  <div className="flex gap-2">
-                    <button
-                      type="button"
-                      disabled={isBusy}
-                      onClick={() =>
-                        handleAction(u.clerkUserId, {
-                          role: u.role === "admin" ? "user" : "admin",
-                        })
-                      }
-                      className="flex-1 rounded-lg border border-white/10 bg-zinc-900 px-2.5 py-1.5 text-[11px] font-medium text-zinc-300 transition hover:bg-zinc-800 disabled:opacity-50"
-                    >
-                      {u.role === "admin" ? "Set as User" : "Make Admin"}
-                    </button>
-                    <button
-                      type="button"
-                      disabled={isBusy}
-                      onClick={() =>
-                        handleAction(u.clerkUserId, { addCredits: 100 })
-                      }
-                      className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-2.5 py-1.5 text-[11px] font-semibold text-amber-300 transition hover:bg-amber-500/20 disabled:opacity-50"
-                    >
-                      +100 Credits
-                    </button>
+                  {/* Quick Plan Assignment */}
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {(["standard", "premium", "ultimate"] as const).map(
+                      (plan) => (
+                        <button
+                          key={plan}
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => handleAction(u, { plan })}
+                          className="rounded-lg border border-white/10 bg-white/5 px-2 py-1.5 text-[10px] font-semibold capitalize text-zinc-200 transition hover:border-amber-500/40 hover:text-amber-300 disabled:opacity-50"
+                        >
+                          + {plan}
+                        </button>
+                      )
+                    )}
                   </div>
+
+                  {/* Role Toggle */}
+                  <button
+                    type="button"
+                    disabled={isBusy}
+                    onClick={() =>
+                      handleAction(u, {
+                        role: u.role === "admin" ? "user" : "admin",
+                      })
+                    }
+                    className="w-full rounded-lg border border-white/10 bg-zinc-900 px-2.5 py-1.5 text-[11px] font-medium text-zinc-300 transition hover:bg-zinc-800 disabled:opacity-50"
+                  >
+                    {u.role === "admin" ? "Set as User" : "Make Admin"}
+                  </button>
                 </div>
               </div>
             );

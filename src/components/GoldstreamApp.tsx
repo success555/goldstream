@@ -254,6 +254,16 @@ export function GoldstreamApp({
                   setPreviewAsUser(true);
                   setActiveTab("studio");
                 }}
+                onCreditsUpdated={() => {
+                  fetch("/api/dashboard/credits", { cache: "no-store" })
+                    .then((res) => (res.ok ? res.json() : null))
+                    .then((data) => {
+                      if (data && typeof data.creditBalance === "number") {
+                        setCreditBalance(data.creditBalance);
+                      }
+                    })
+                    .catch(() => {});
+                }}
               />
             )}
             {activeTab === "docs" && effectiveAdmin && (

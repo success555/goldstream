@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { clerkClient } from "@clerk/nextjs/server";
 import { getGoldstreamSessionContext, isClerkConfigured } from "@/lib/auth";
 import { getSupabaseAdmin, isSupabaseConfigured } from "@/lib/supabase";
+import { getGoldstreamPricingTiers } from "@/lib/pricing";
 
 export interface AdminUserItem {
   id: string;
@@ -119,6 +120,9 @@ interface PatchUserBody {
   role?: "admin" | "user";
   plan?: "standard" | "premium" | "ultimate";
   addCredits?: number;
+  creditAction?: "fund" | "deduct";
+  amount?: number;
+  notes?: string;
 }
 
 export async function PATCH(req: NextRequest) {
@@ -146,46 +150,186 @@ export async function PATCH(req: NextRequest) {
   }
 
   const supabase = getSupabaseAdmin();
-  if (supabase) {
-    const { data: existing } = await supabase
-      .from("profiles")
-      .select("*")
-      .eq("clerk_user_id", body.clerkUserId)
-      .maybeSingle();
+  if (!supabase) {
+    if (body.plan || body.creditAction || typeof body.addCredits === "number") {
+      return NextResponse.json(
+        {
+          error:
+            "Supabase is not configured. Add NEXT_PUBLIC_SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY to fund or deduct credits.",
+        },
+        { status: 503 }
+      );
+    }
+    return NextResponse.json({ ok: true });
+  }
 
-    if (existing) {
-      const updates: Record<string, unknown> = {};
-      if (body.role) updates.role = body.role;
+  let { data: existing, error: fetchError } = await supabase
+    .from("profiles")
+    .select("*")
+    .eq("clerk_user_id", body.clerkUserId)
+    .maybeSingle();
 
-      let deltaCredits = 0;
-      if (body.plan && PLAN_CREDITS[body.plan]) {
-        const spec = PLAN_CREDITS[body.plan];
-        updates.active_plan = body.plan;
-        updates.monthly_credit_allowance = spec.credits;
-        updates.credits_balance = Number(existing.credits_balance ?? 0) + spec.credits;
-        deltaCredits += spec.credits;
+  if (fetchError) {
+    const missingTable =
+      fetchError.message.includes("profiles") ||
+      fetchError.message.toLowerCase().includes("does not exist");
+    return NextResponse.json(
+      {
+        error: missingTable
+          ? "Supabase table 'profiles' was not found. Run supabase/schema.sql in Supabase SQL Editor first."
+          : fetchError.message,
+      },
+      { status: 500 }
+    );
+  }
+
+  // Ensure a profile row exists in Supabase if the user signed up via Clerk
+  if (!existing && isClerkConfigured()) {
+    try {
+      const client = await clerkClient();
+      const clerkUser = await client.users.getUser(body.clerkUserId);
+      const email =
+        clerkUser.emailAddresses?.find(
+          (e) => e.id === clerkUser.primaryEmailAddressId
+        )?.emailAddress ||
+        clerkUser.emailAddresses?.[0]?.emailAddress ||
+        `${body.clerkUserId}@goldstream.local`;
+      const fullName =
+        [clerkUser.firstName, clerkUser.lastName].filter(Boolean).join(" ") ||
+        clerkUser.username ||
+        null;
+      const metaRole = (clerkUser.publicMetadata as { role?: string } | undefined)
+        ?.role;
+
+      const { data: created, error: createError } = await supabase
+        .from("profiles")
+        .upsert(
+          {
+            clerk_user_id: clerkUser.id,
+            email,
+            full_name: fullName,
+            avatar_url: clerkUser.imageUrl || null,
+            role: metaRole === "admin" ? "admin" : "user",
+          },
+          { onConflict: "clerk_user_id" }
+        )
+        .select("*")
+        .single();
+
+      if (createError) {
+        return NextResponse.json({ error: createError.message }, { status: 500 });
       }
-
-      if (typeof body.addCredits === "number" && Number.isFinite(body.addCredits)) {
-        const current = Number(updates.credits_balance ?? existing.credits_balance ?? 0);
-        updates.credits_balance = Math.max(0, current + Math.trunc(body.addCredits));
-        deltaCredits += Math.trunc(body.addCredits);
-      }
-
-      if (Object.keys(updates).length > 0) {
-        await supabase.from("profiles").update(updates).eq("id", existing.id);
-      }
-
-      if (deltaCredits !== 0) {
-        await supabase.from("credit_ledger").insert({
-          user_id: existing.id,
-          delta_credits: deltaCredits,
-          reason: body.plan ? "subscription_grant" : "admin_adjustment",
-          notes: body.plan ? `Admin assigned ${body.plan} plan` : "Admin credit adjustment",
-        });
-      }
+      existing = created;
+    } catch (err) {
+      return NextResponse.json(
+        {
+          error:
+            err instanceof Error
+              ? err.message
+              : "Could not locate user profile in Clerk/Supabase",
+        },
+        { status: 404 }
+      );
     }
   }
 
-  return NextResponse.json({ ok: true });
+  if (!existing) {
+    return NextResponse.json(
+      { error: "User profile not found in Supabase." },
+      { status: 404 }
+    );
+  }
+
+  const updates: Record<string, unknown> = {};
+  if (body.role) updates.role = body.role;
+
+  const currentBalance = Number(existing.credits_balance ?? 0);
+  let nextBalance = currentBalance;
+  let deltaCredits = 0;
+  let ledgerReason: "subscription_grant" | "admin_adjustment" = "admin_adjustment";
+  let ledgerNote = body.notes?.trim() || "Admin credit adjustment";
+
+  if (body.plan && ["standard", "premium", "ultimate"].includes(body.plan)) {
+    const { tiers } = await getGoldstreamPricingTiers();
+    const matchedTier = tiers.find((t) => t.id === body.plan);
+    const creditsForPlan = matchedTier?.credits ?? PLAN_CREDITS[body.plan].credits;
+    updates.active_plan = body.plan;
+    updates.monthly_credit_allowance = creditsForPlan;
+    nextBalance += creditsForPlan;
+    deltaCredits += creditsForPlan;
+    ledgerReason = "subscription_grant";
+    ledgerNote = `Admin assigned ${body.plan} plan (+${creditsForPlan} credits)`;
+  }
+
+  let requestedDelta = 0;
+  if (body.creditAction === "fund" || body.creditAction === "deduct") {
+    const amt = Math.trunc(Number(body.amount));
+    if (!Number.isFinite(amt) || amt <= 0) {
+      return NextResponse.json(
+        { error: "Enter a valid credit amount greater than 0." },
+        { status: 400 }
+      );
+    }
+    requestedDelta = body.creditAction === "fund" ? amt : -amt;
+    ledgerNote =
+      body.notes?.trim() ||
+      (body.creditAction === "fund"
+        ? `Admin funded +${amt} credits`
+        : `Admin deducted -${amt} credits`);
+  } else if (typeof body.addCredits === "number" && Number.isFinite(body.addCredits)) {
+    requestedDelta = Math.trunc(body.addCredits);
+    ledgerNote =
+      body.notes?.trim() ||
+      (requestedDelta >= 0
+        ? `Admin funded +${requestedDelta} credits`
+        : `Admin deducted ${requestedDelta} credits`);
+  }
+
+  if (requestedDelta !== 0) {
+    if (requestedDelta < 0 && nextBalance + requestedDelta < 0) {
+      return NextResponse.json(
+        {
+          error: `Cannot deduct ${Math.abs(requestedDelta).toLocaleString()} credits because this account only has ${nextBalance.toLocaleString()} credits.`,
+        },
+        { status: 400 }
+      );
+    }
+    nextBalance += requestedDelta;
+    deltaCredits += requestedDelta;
+  }
+
+  if (deltaCredits !== 0 || body.plan) {
+    updates.credits_balance = nextBalance;
+  }
+
+  if (Object.keys(updates).length > 0) {
+    const { error: updateError } = await supabase
+      .from("profiles")
+      .update(updates)
+      .eq("id", existing.id);
+
+    if (updateError) {
+      return NextResponse.json({ error: updateError.message }, { status: 500 });
+    }
+  }
+
+  if (deltaCredits !== 0) {
+    const { error: ledgerError } = await supabase.from("credit_ledger").insert({
+      user_id: existing.id,
+      delta_credits: deltaCredits,
+      reason: ledgerReason,
+      notes: ledgerNote,
+    });
+    if (ledgerError) {
+      return NextResponse.json({ error: ledgerError.message }, { status: 500 });
+    }
+  }
+
+  return NextResponse.json({
+    ok: true,
+    clerkUserId: body.clerkUserId,
+    creditsBalance: nextBalance,
+    appliedDelta: deltaCredits,
+    activePlan: (updates.active_plan as string | undefined) ?? existing.active_plan,
+  });
 }

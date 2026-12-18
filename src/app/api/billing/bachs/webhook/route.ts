@@ -80,7 +80,7 @@ export async function POST(req: NextRequest) {
     const { data: existingLedger } = await supabase
       .from("credit_ledger")
       .select("id")
-      .eq("reference_id", `bachs:${paymentRef}`)
+      .eq("notes", `bachs:${paymentRef}`)
       .maybeSingle();
 
     if (existingLedger) {
@@ -95,25 +95,28 @@ export async function POST(req: NextRequest) {
     .from("profiles")
     .update({
       active_plan: tier.id,
+      monthly_credit_allowance: tier.credits,
       credits_balance: newBalance,
     })
     .eq("id", profile.id);
 
+  const periodEnd = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
+
   await supabase.from("subscriptions").insert({
     user_id: profile.id,
-    plan_id: tier.id,
-    price_cents: Math.round(tier.priceMonthly * 100),
-    monthly_credits: tier.credits,
+    tier: tier.id,
+    price_usd_cents: Math.round(tier.priceMonthly * 100),
+    credits_per_month: tier.credits,
     status: "active",
-    billing_provider: "bachs",
-    provider_subscription_id: paymentRef || null,
+    external_subscription_id: paymentRef || null,
+    current_period_end: periodEnd,
   });
 
   await supabase.from("credit_ledger").insert({
     user_id: profile.id,
-    delta: creditsToAdd,
+    delta_credits: creditsToAdd,
     reason: "subscription_grant",
-    reference_id: paymentRef ? `bachs:${paymentRef}` : null,
+    notes: paymentRef ? `bachs:${paymentRef}` : `Bachs checkout (${tier.id})`,
   });
 
   return NextResponse.json({
