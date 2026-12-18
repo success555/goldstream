@@ -14,6 +14,17 @@
   --gold-bright: #fbbf24;
   --text-primary: #f4f4f5;
   --text-muted: #a1a1aa;
+  --clerk-color-primary: #f59e0b;
+  --clerk-color-primary-foreground: #09090b;
+  --clerk-color-background: #16181f;
+  --clerk-color-foreground: #f8fafc;
+  --clerk-color-muted: #1f222b;
+  --clerk-color-muted-foreground: #cbd5e1;
+  --clerk-color-neutral: #e2e8f0;
+  --clerk-color-input: #0c0d12;
+  --clerk-color-input-foreground: #ffffff;
+  --clerk-color-border: rgba(255, 255, 255, 0.16);
+  --clerk-color-ring: #f59e0b;
 }
 
 html {

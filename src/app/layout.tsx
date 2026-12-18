@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import { ClerkProvider } from "@clerk/nextjs";
 import { isClerkConfigured } from "@/lib/auth";
+import { GOLDSTREAM_CLERK_APPEARANCE } from "@/lib/clerk-theme";
 import "./globals.css";
 
 export const dynamic = "force-dynamic";
@@ -36,6 +37,7 @@ export default function RootLayout({
   if (clerkReady) {
     return (
       <ClerkProvider
+        appearance={GOLDSTREAM_CLERK_APPEARANCE}
         signInUrl="/sign-in"
         signUpUrl="/sign-up"
         signInForceRedirectUrl="/dashboard"
