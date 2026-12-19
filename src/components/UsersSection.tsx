@@ -30,7 +30,22 @@ const SUPABASE_GRANT_FIX_SQL = `grant usage on schema public to postgres, anon, 
 grant all privileges on all tables in schema public to postgres, service_role;
 grant all privileges on all sequences in schema public to postgres, service_role;
 grant all privileges on all routines in schema public to postgres, service_role;
-alter default privileges in schema public grant all on tables to postgres, service_role;`;
+alter default privileges in schema public grant all on tables to postgres, service_role;
+
+create table if not exists public.pricing_plans (
+  id text primary key check (id in ('standard', 'premium', 'ultimate')),
+  sort_order integer not null default 0,
+  name text not null,
+  price_monthly numeric(10, 2) not null,
+  credits integer not null,
+  popular boolean not null default false,
+  tagline text not null,
+  features jsonb not null default '[]'::jsonb,
+  bachs_product_id text,
+  updated_at timestamptz not null default now()
+);
+grant all privileges on table public.pricing_plans to postgres, service_role;
+grant select on table public.pricing_plans to anon, authenticated;`;
 
 export function UsersSection({
   onPreviewUserView,

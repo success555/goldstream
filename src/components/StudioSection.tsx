@@ -713,12 +713,6 @@ export function StudioSection({
             Capture your default camera, change subject &amp; background live, and send a clean OBS stream link for display.
           </p>
         </div>
-
-        {isAdmin && (
-          <span className="inline-flex w-fit items-center gap-1.5 rounded-full border border-amber-500/30 bg-amber-500/10 px-3 py-1 font-mono text-xs font-semibold text-amber-300">
-            POST /live/v1/streams
-          </span>
-        )}
       </div>
 
       {/* Credit Balance, All-Time Usage & Weekly Streamed Strip */}
@@ -815,8 +809,8 @@ export function StudioSection({
           }`}
         >
           <div className="flex items-center justify-between border-b border-white/10 pb-3">
-            <span className="font-mono text-xs text-amber-300">
-              {isAdmin ? "Vidu S3-Editing Stream" : "Stream Setup"}
+            <span className="text-xs font-semibold text-amber-300">
+              Gold Stream Ai
             </span>
             {isAdmin && (
               <button

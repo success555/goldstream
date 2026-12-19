@@ -304,20 +304,14 @@ export function GoldstreamApp({
         )}
       </main>
 
-      <footer className="mx-auto mt-8 max-w-7xl border-t border-white/10 px-4 py-6 text-center text-xs text-zinc-500 sm:flex sm:items-center sm:justify-between sm:px-6 lg:px-8">
-        <p>Goldstream — Real-Time Camera Transformation Studio</p>
-        <div className="mt-2 flex flex-wrap items-center justify-center gap-4 sm:mt-0">
+      <footer className="mx-auto mt-8 max-w-7xl border-t border-white/10 px-4 py-6 text-center text-xs text-zinc-500 sm:px-6 lg:px-8">
+        <div className="flex flex-wrap items-center justify-center gap-4">
           <Link href="/privacy" className="text-zinc-400 transition hover:text-amber-300">
             Privacy Policy
           </Link>
           <Link href="/disclaimer" className="text-zinc-400 transition hover:text-amber-300">
             Industry Disclaimer
           </Link>
-          {effectiveAdmin && (
-            <span className="text-zinc-600">
-              Vidu S3-Editing &bull; Clerk &bull; Supabase &bull; Bachs.io
-            </span>
-          )}
         </div>
       </footer>
 
