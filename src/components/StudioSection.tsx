@@ -68,12 +68,15 @@ interface ProxyResult {
 
 const DEFAULT_PROMPTS: Record<OutputMode, string> = {
   subject_and_bg:
-    "Transform the person on camera into the person in <Image1> and place them inside the background from <Image2>, preserving all live camera poses, movements, activities, facial expressions, and hand gestures in real time.",
+    "Transform the person on camera into the person in <Image1> and composite them in front of the strictly static, completely fixed, motionless background from <Image2>. Lock the background from <Image2> completely still like a static backdrop with zero camera pan, tilt, zoom, shake, drift, or background animation, while only the foreground person moves naturally matching live camera poses, movements, facial expressions, and hand gestures.",
   subject_only:
     "Transform the person on camera into the person in <Image1>, preserving all live camera poses, movements, activities, facial expressions, and hand gestures in real time.",
   background_only:
-    "Replace only the background behind the person on camera with <Image1> while keeping the person's real face, body, and live camera movements natural.",
+    "Keep the exact person on camera in the foreground and replace only the background behind them with the strictly static, completely fixed, motionless image <Image1>. Lock the background <Image1> completely still like a static studio backdrop with zero camera pan, tilt, zoom, shake, drift, or background animation, while only the foreground person moves naturally.",
 };
+
+const STATIC_BG_CONSTRAINT =
+  " Keep the background image completely static, locked, and motionless with zero pan, zoom, shake, or background movement.";
 
 function redactDataUrisForDisplay(obj: unknown): unknown {
   if (typeof obj === "string") {
@@ -376,6 +379,32 @@ export function StudioSection({
     return refs.slice(0, 2);
   };
 
+  const getEffectivePrompt = (): string => {
+    let basePrompt = prompt.trim();
+    if (
+      outputMode === "subject_and_bg" &&
+      basePrompt === DEFAULT_PROMPTS.subject_and_bg
+    ) {
+      if (targetImage && !backgroundImage) {
+        return DEFAULT_PROMPTS.subject_only;
+      }
+      if (!targetImage && backgroundImage) {
+        return DEFAULT_PROMPTS.background_only;
+      }
+    }
+
+    const hasBackground =
+      outputMode === "background_only" ||
+      (outputMode === "subject_and_bg" && Boolean(backgroundImage));
+    if (
+      hasBackground &&
+      !/\b(static|motionless|stationary|locked)\b/i.test(basePrompt)
+    ) {
+      basePrompt = `${basePrompt}${STATIC_BG_CONSTRAINT}`.slice(0, 2000);
+    }
+    return basePrompt;
+  };
+
   const handleOutputModeChange = (nextMode: OutputMode) => {
     setOutputMode(nextMode);
     setPrompt(DEFAULT_PROMPTS[nextMode]);
@@ -426,12 +455,13 @@ export function StudioSection({
 
   const buildRequestBody = () => {
     const activeImages = getActiveReferenceImages();
+    const effectivePrompt = getEffectivePrompt();
     if (model === "vidu-s2") {
       return {
         model: "vidu-s2",
         editing_type: editType,
         image_url: activeImages[0] ?? "",
-        prompt,
+        prompt: effectivePrompt,
         managed_rtc: { provider: "artc" },
         resolution,
       };
@@ -439,7 +469,7 @@ export function StudioSection({
 
     return {
       model: "vidu-s3",
-      prompt,
+      prompt: effectivePrompt,
       images: activeImages,
       enhance: true,
       managed_rtc: { provider: "artc" },
@@ -636,7 +666,7 @@ export function StudioSection({
   const handlePushLiveTargetUpdate = () => {
     if (!socketHandleRef.current || !editingSession) return;
     socketHandleRef.current.sendConfigUpdate(
-      prompt,
+      getEffectivePrompt(),
       getActiveReferenceImages(),
       model
     );
@@ -882,8 +912,8 @@ export function StudioSection({
 
           {outputMode !== "subject_only" && (
             <ImageUploadField
-              label="Output Background Image (Change Live Anytime)"
-              helperText="Upload a scene/studio background for the outputted video"
+              label="Output Background Image (Static — Change Live Anytime)"
+              helperText="Upload a static scene/studio backdrop (kept locked & stationary in output)"
               value={backgroundImage}
               onChange={handleBackgroundImageChange}
             />
