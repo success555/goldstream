@@ -7,6 +7,7 @@ import {
   setObsSession,
 } from "@/lib/obs-session-store";
 import { DEFAULT_VIDU_HOST } from "@/lib/vidu-docs";
+import { safePublicErrorMessage } from "@/lib/log-redaction";
 import {
   ALLOWED_MODELS,
   ALLOWED_RESOLUTIONS,
@@ -224,7 +225,11 @@ export async function POST(req: NextRequest) {
     ctx.isAdmin && payload.customToken?.trim()
       ? payload.customToken.trim()
       : serverToken;
-  const useDemo = Boolean(payload.demoMode) || !activeToken || method === "WSS";
+  const isProd = process.env.NODE_ENV === "production";
+  const useDemo =
+    (Boolean(payload.demoMode) && (ctx.isAdmin || !serverToken || !isProd)) ||
+    !activeToken ||
+    method === "WSS";
 
   if (useDemo) {
     const demoData = buildDemoResponse(method, path, payload.body);
@@ -403,7 +408,7 @@ export async function POST(req: NextRequest) {
         mode: "live",
         status: 502,
         upstream_url: targetUrl,
-        error: err instanceof Error ? err.message : "Upstream request failed",
+        error: safePublicErrorMessage(err, "Upstream request failed"),
       },
       { status: 502 }
     );

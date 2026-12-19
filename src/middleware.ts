@@ -13,6 +13,51 @@ import {
   rateLimitExceededResponse,
   type RateLimitRule,
 } from "@/lib/rate-limit";
+import { redactSensitiveLog } from "@/lib/log-redaction";
+
+function getAllowedApiOrigins(req: NextRequest): Set<string> {
+  const allowed = new Set<string>([req.nextUrl.origin]);
+  const host = (
+    req.headers.get("x-forwarded-host") ||
+    req.headers.get("host") ||
+    ""
+  )
+    .split(",")[0]
+    ?.trim();
+  if (host && /^[a-z0-9.-]+(:\d{1,5})?$/i.test(host)) {
+    const proto =
+      req.headers.get("x-forwarded-proto")?.split(",")[0]?.trim() ||
+      req.nextUrl.protocol.replace(":", "") ||
+      "https";
+    if (proto === "http" || proto === "https") {
+      allowed.add(`${proto}://${host}`);
+    }
+  }
+  const envOriginCandidates = [
+    process.env.NEXT_PUBLIC_APP_URL,
+    process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : "",
+    process.env.VERCEL_PROJECT_PRODUCTION_URL
+      ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`
+      : "",
+  ];
+  for (const raw of envOriginCandidates) {
+    const trimmed = raw?.trim();
+    if (!trimmed) continue;
+    try {
+      allowed.add(new URL(trimmed).origin);
+    } catch {
+      // Ignore malformed optional URL
+    }
+  }
+  return allowed;
+}
+
+function isWebhookRoute(pathname: string): boolean {
+  return (
+    pathname.startsWith("/api/webhooks/") ||
+    pathname.startsWith("/api/billing/bachs/webhook")
+  );
+}
 
 const isPublicRoute = createRouteMatcher([
   "/",
@@ -110,6 +155,45 @@ export default async function middleware(
   req: NextRequest,
   event: NextFetchEvent
 ) {
+  const pathname = req.nextUrl.pathname;
+  const isApi = pathname.startsWith("/api/");
+  const reqOrigin = req.headers.get("origin")?.trim() || null;
+  let corsOriginHeader: string | null = null;
+
+  if (isApi && !isWebhookRoute(pathname)) {
+    const allowedOrigins = getAllowedApiOrigins(req);
+    if (reqOrigin) {
+      if (!allowedOrigins.has(reqOrigin)) {
+        return NextResponse.json(
+          { error: "Cross-origin request blocked" },
+          {
+            status: 403,
+            headers: { Vary: "Origin" },
+          }
+        );
+      }
+      corsOriginHeader = reqOrigin;
+    }
+
+    if (req.method === "OPTIONS") {
+      return new NextResponse(null, {
+        status: 204,
+        headers: {
+          ...(corsOriginHeader
+            ? {
+                "Access-Control-Allow-Origin": corsOriginHeader,
+                "Access-Control-Allow-Credentials": "true",
+              }
+            : {}),
+          "Access-Control-Allow-Methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS",
+          "Access-Control-Allow-Headers": "Content-Type, Authorization",
+          "Access-Control-Max-Age": "86400",
+          Vary: "Origin",
+        },
+      });
+    }
+  }
+
   const rule = selectRateLimitRule(req);
   let rateHeaders: Record<string, string> | null = null;
   if (rule) {
@@ -137,14 +221,23 @@ export default async function middleware(
           const handler = getClerkHandler();
           return await handler(req, event);
         } catch (err) {
-          console.error("Clerk middleware error:", err);
+          console.error("Clerk middleware error:", redactSensitiveLog(err));
           return NextResponse.next();
         }
       })();
 
-  if (rateHeaders && response instanceof NextResponse) {
-    for (const [k, v] of Object.entries(rateHeaders)) {
-      response.headers.set(k, v);
+  if (response instanceof NextResponse) {
+    if (rateHeaders) {
+      for (const [k, v] of Object.entries(rateHeaders)) {
+        response.headers.set(k, v);
+      }
+    }
+    if (isApi) {
+      response.headers.set("Vary", "Origin");
+      if (corsOriginHeader) {
+        response.headers.set("Access-Control-Allow-Origin", corsOriginHeader);
+        response.headers.set("Access-Control-Allow-Credentials", "true");
+      }
     }
   }
   return response;

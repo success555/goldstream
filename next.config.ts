@@ -1,7 +1,53 @@
 import type { NextConfig } from "next";
 
+function resolveClerkFrontendOrigin(): string | null {
+  const pk = process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY?.trim() || "";
+  const m = pk.match(/^pk_(?:test|live)_(.+)$/);
+  if (!m) return null;
+  try {
+    const decoded = Buffer.from(m[1], "base64")
+      .toString("utf8")
+      .replace(/\$+$/, "")
+      .trim();
+    if (/^[a-z0-9.-]+\.[a-z]{2,}$/i.test(decoded)) {
+      return `https://${decoded}`;
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+function buildCsp(frameAncestors: string): string {
+  const clerkFapi = resolveClerkFrontendOrigin();
+  const extraClerk = clerkFapi ? ` ${clerkFapi}` : "";
+
+  return [
+    "default-src 'self'",
+    "base-uri 'self'",
+    `frame-ancestors ${frameAncestors}`,
+    "object-src 'none'",
+    `form-action 'self' https://*.clerk.accounts.dev https://*.clerk.com https://checkout.bachs.io${extraClerk}`,
+    `script-src 'self' 'unsafe-inline' https://*.clerk.accounts.dev https://*.clerk.com https://g.alicdn.com${extraClerk}`,
+    "style-src 'self' 'unsafe-inline'",
+    `img-src 'self' data: blob: https://img.clerk.com https://*.supabase.co${extraClerk}`,
+    "media-src 'self' blob: mediastream: https://*.supabase.co",
+    "font-src 'self' data:",
+    `frame-src 'self' https://*.clerk.accounts.dev https://*.clerk.com https://www.youtube.com https://player.vimeo.com${extraClerk}`,
+    `connect-src 'self' https://*.clerk.accounts.dev https://*.clerk.com https://api.clerk.com https://*.supabase.co wss://api.vidu.com wss://api.vidu.cn https://*.aliyuncs.com wss://*.aliyuncs.com${extraClerk}`,
+  ].join("; ");
+}
+
 const nextConfig: NextConfig = {
   reactStrictMode: true,
+  poweredByHeader: false,
+  productionBrowserSourceMaps: false,
+  compiler: {
+    removeConsole:
+      process.env.NODE_ENV === "production"
+        ? { exclude: ["error", "warn"] }
+        : false,
+  },
   async headers() {
     return [
       {
@@ -17,11 +63,23 @@ const nextConfig: NextConfig = {
           },
           {
             key: "Permissions-Policy",
-            value: "camera=(self), microphone=(self), geolocation=()",
+            value: "camera=(self), microphone=(self), geolocation=(), payment=()",
           },
           {
             key: "Strict-Transport-Security",
             value: "max-age=63072000; includeSubDomains; preload",
+          },
+          {
+            key: "X-DNS-Prefetch-Control",
+            value: "off",
+          },
+          {
+            key: "Cross-Origin-Opener-Policy",
+            value: "same-origin-allow-popups",
+          },
+          {
+            key: "X-Permitted-Cross-Domain-Policies",
+            value: "none",
           },
         ],
       },
@@ -31,6 +89,19 @@ const nextConfig: NextConfig = {
           {
             key: "X-Frame-Options",
             value: "SAMEORIGIN",
+          },
+          {
+            key: "Content-Security-Policy",
+            value: buildCsp("'self'"),
+          },
+        ],
+      },
+      {
+        source: "/obs/(.*)",
+        headers: [
+          {
+            key: "Content-Security-Policy",
+            value: buildCsp("*"),
           },
         ],
       },

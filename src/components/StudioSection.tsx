@@ -25,6 +25,7 @@ import {
   ImageUploadField,
   type UploadedImageValue,
 } from "@/components/ImageUploadField";
+import { redactSensitiveLog } from "@/lib/log-redaction";
 import {
   CameraSourceInput,
   type CameraStreamState,
@@ -363,7 +364,7 @@ export function StudioSection({
 
   const appendWsLog = (entry: string) => {
     const time = new Date().toLocaleTimeString();
-    setWsLogs((prev) => [`[${time}] ${entry}`, ...prev].slice(0, 12));
+    setWsLogs((prev) => [`[${time}] ${redactSensitiveLog(entry)}`, ...prev].slice(0, 12));
   };
 
   const getActiveReferenceImages = (): string[] => {

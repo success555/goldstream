@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getGoldstreamSessionContext } from "@/lib/auth";
 import { getGoldstreamPricingTiers, type PlanId } from "@/lib/pricing";
 import { createBachsCheckoutSession, getBachsConfig } from "@/lib/bachs";
+import { safePublicErrorMessage } from "@/lib/log-redaction";
 
 export const dynamic = "force-dynamic";
 
@@ -79,10 +80,10 @@ export async function POST(req: NextRequest) {
   } catch (err) {
     return NextResponse.json(
       {
-        error:
-          err instanceof Error
-            ? err.message
-            : "Failed to initialize Bachs.io checkout session.",
+        error: safePublicErrorMessage(
+          err,
+          "Failed to initialize Bachs.io checkout session."
+        ),
       },
       { status: 503 }
     );

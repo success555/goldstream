@@ -6,6 +6,7 @@ import {
 } from "@/lib/auth";
 import { getSupabaseAdmin, isSupabaseConfigured } from "@/lib/supabase";
 import { getGoldstreamPricingTiers } from "@/lib/pricing";
+import { safePublicErrorMessage } from "@/lib/log-redaction";
 import {
   ALLOWED_PLANS,
   validateEnum,
@@ -117,8 +118,7 @@ export async function GET(req: NextRequest) {
     } catch (err) {
       return NextResponse.json(
         {
-          error:
-            err instanceof Error ? err.message : "Failed to load Clerk users",
+          error: safePublicErrorMessage(err, "Failed to load users"),
         },
         { status: 500 }
       );

@@ -1,3 +1,5 @@
+import { redactSensitiveLog } from "@/lib/log-redaction";
+
 export interface ViduStreamSessionInfo {
   liveId: string;
   clientSecret: string;
@@ -133,7 +135,7 @@ export function connectViduEditingSocket(
   let closed = false;
 
   if (demoMode) {
-    handlers.onLog(`Demo WSS connected -> ${session.wsUrl}`);
+    handlers.onLog(redactSensitiveLog(`Demo WSS connected -> ${session.wsUrl}`));
     handlers.onLog(
       `Sent conn_init (type: 1, live_id: ${session.liveId}, seq_id: 1)`
     );
@@ -190,7 +192,7 @@ export function connectViduEditingSocket(
   };
 
   ws.onopen = () => {
-    handlers.onLog(`WSS opened -> ${session.wsUrl}`);
+    handlers.onLog(redactSensitiveLog(`WSS opened -> ${session.wsUrl}`));
     sendConnInit();
   };
 
@@ -252,9 +254,9 @@ export function connectViduEditingSocket(
         return;
       }
 
-      handlers.onLog(`WSS message: ${String(ev.data).slice(0, 180)}`);
+      handlers.onLog(redactSensitiveLog(`WSS message: ${String(ev.data).slice(0, 180)}`));
     } catch {
-      handlers.onLog(`WSS raw frame: ${String(ev.data).slice(0, 120)}`);
+      handlers.onLog(redactSensitiveLog(`WSS raw frame: ${String(ev.data).slice(0, 120)}`));
     }
   };
 

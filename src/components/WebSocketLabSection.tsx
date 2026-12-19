@@ -10,6 +10,7 @@ import {
   ArrowUpRight,
   ArrowDownLeft,
 } from "lucide-react";
+import { redactSensitiveLog } from "@/lib/log-redaction";
 
 interface WsLogEntry {
   id: string;
@@ -56,7 +57,7 @@ export function WebSocketLabSection({ demoMode }: WebSocketLabSectionProps) {
         id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
         direction,
         timestamp: new Date().toLocaleTimeString(),
-        payload,
+        payload: redactSensitiveLog(payload),
       },
       ...prev,
     ]);
