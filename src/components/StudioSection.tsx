@@ -613,6 +613,11 @@ export function StudioSection({
                           : "Failed to publish camera to Vidu AliRTC.";
                       appendWsLog(`RTC error: ${msg}`);
                       setValidationError(msg);
+                      socketHandleRef.current?.close();
+                      socketHandleRef.current = null;
+                      setSessionActive(false);
+                      setWsAcked(false);
+                      setRtcJoined(false);
                     });
                 }, 450);
               },

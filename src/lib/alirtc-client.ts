@@ -154,6 +154,7 @@ export async function connectAliRtcEditingStream(params: {
   onRemoteVideoEnded: (uid: string) => void;
   onDisconnected: (reason: string) => void;
 }): Promise<AliRtcSessionHandle> {
+  params.onLog("Loading AliRTC Web SDK...");
   const AliRtcEngine = await loadAliRtcSdk();
   const supportCheck = await AliRtcEngine.isSupported();
   if (!supportCheck.support) {
