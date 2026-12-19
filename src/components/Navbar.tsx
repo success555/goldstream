@@ -12,7 +12,6 @@ import {
   Activity,
   CreditCard,
   LogIn,
-  LogOut,
   UserPlus,
   Shield,
   Users,
@@ -21,7 +20,6 @@ import {
   Coins,
   Tv,
 } from "lucide-react";
-import { performFullGoldstreamLogout } from "@/lib/clerk-client-auth";
 
 export type AppTab =
   | "landing"
@@ -212,15 +210,6 @@ export function Navbar({
             {signedIn && clerkConfigured ? (
               <div className="flex items-center gap-1.5">
                 <UserButton />
-                <button
-                  type="button"
-                  onClick={() => void performFullGoldstreamLogout()}
-                  title="Sign out & end all active sessions"
-                  className="inline-flex min-h-[34px] items-center gap-1.5 rounded-full border border-white/15 bg-zinc-900 px-2.5 py-1 text-xs font-medium text-zinc-200 transition hover:border-rose-500/40 hover:bg-rose-500/10 hover:text-rose-200"
-                >
-                  <LogOut className="h-3.5 w-3.5" />
-                  <span className="hidden sm:inline">Log Out</span>
-                </button>
               </div>
             ) : (
               <div className="flex items-center gap-1.5">
