@@ -89,7 +89,7 @@ export const DEFAULT_GOLDSTREAM_TUTORIAL: GoldstreamTutorial = {
     "Always keep the Goldstream Dashboard browser tab open and active while OBS is receiving your stream—closing or logging out ends the stream immediately.",
     "Never share your copied OBS link publicly, as it includes your session access key (?key=...).",
     "If OBS shows a blank frame after switching networks or restarting a stream, open the Browser Source Properties in OBS and click 'Refresh cache of current page'.",
-    "For the lowest latency, use a wired/5GHz Wi-Fi connection and bright, even lighting on your real camera face.",
+    "For the best lip sync, upload a front-facing photo with a relaxed/neutral mouth (avoid wide fixed smiles), light your face clearly, and in OBS Studio set Mic Audio Sync Offset (~1800–2200 ms under Advanced Audio Properties) to match Vidu's ~2s cloud rendering latency.",
   ],
 };
 

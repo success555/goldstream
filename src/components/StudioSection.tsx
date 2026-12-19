@@ -69,11 +69,11 @@ interface ProxyResult {
 
 const DEFAULT_PROMPTS: Record<OutputMode, string> = {
   subject_and_bg:
-    "Transform the person on camera into the person in <Image1> and composite them in front of the strictly static, completely fixed, motionless background from <Image2>. Lock the background from <Image2> completely still like a static backdrop with zero camera pan, tilt, zoom, shake, drift, or background animation, while only the foreground person moves naturally matching live camera poses, movements, facial expressions, and hand gestures.",
+    "Transform the person on camera into the person in <Image1> and composite them in front of the strictly static, completely fixed, motionless background from <Image2>. Strictly track and mirror the speaker's exact live lip movements, mouth opening and closing, jaw motion, teeth visibility, speech articulation, facial expressions, head poses, and hand gestures frame-for-frame in real time, overriding any static smile in <Image1>. Lock the background from <Image2> completely still with zero pan, zoom, shake, or animation.",
   subject_only:
-    "Transform the person on camera into the person in <Image1>, preserving all live camera poses, movements, activities, facial expressions, and hand gestures in real time.",
+    "Transform the person on camera into the person in <Image1>, strictly tracking and mirroring the speaker's exact live lip movements, mouth opening and closing, jaw motion, teeth visibility, speech articulation, facial expressions, head poses, and hand gestures frame-for-frame in real time, overriding any static mouth pose in <Image1>.",
   background_only:
-    "Keep the exact person on camera in the foreground and replace only the background behind them with the strictly static, completely fixed, motionless image <Image1>. Lock the background <Image1> completely still like a static studio backdrop with zero camera pan, tilt, zoom, shake, drift, or background animation, while only the foreground person moves naturally.",
+    "Keep the exact person on camera in the foreground with natural lip, mouth, jaw, and facial speech movements preserved frame-for-frame, and replace only the background behind them with the strictly static, completely fixed, motionless image <Image1>. Lock the background <Image1> completely still with zero pan, zoom, shake, or background animation.",
 };
 
 const STATIC_BG_CONSTRAINT =
@@ -472,7 +472,7 @@ export function StudioSection({
       model: "vidu-s3",
       prompt: effectivePrompt,
       images: activeImages,
-      enhance: true,
+      enhance: false,
       managed_rtc: { provider: "artc" },
       resolution: resolution === "540p" ? "720p" : resolution,
     };
