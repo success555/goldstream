@@ -257,3 +257,49 @@ grant select on public.profiles, public.uploaded_assets, public.stream_sessions 
 alter default privileges in schema public grant all on tables to postgres, service_role;
 alter default privileges in schema public grant all on sequences to postgres, service_role;
 alter default privileges in schema public grant all on routines to postgres, service_role;
+
+
+-- ----------------------------------------------------------------------------
+-- 12. Atomic Credit Balance Adjustment & Idempotency Index
+-- ----------------------------------------------------------------------------
+create unique index if not exists idx_credit_ledger_unique_notes
+  on public.credit_ledger (user_id, reason, notes)
+  where notes is not null;
+
+create or replace function public.apply_credit_adjustment(
+  p_user_id uuid,
+  p_delta integer,
+  p_reason text,
+  p_notes text,
+  p_active_plan text default null,
+  p_monthly_allowance integer default null
+)
+returns integer
+language plpgsql
+security definer
+as $$
+declare
+  v_new_balance integer;
+begin
+  update public.profiles
+  set
+    credits_balance = credits_balance + p_delta,
+    active_plan = coalesce(p_active_plan, active_plan),
+    monthly_credit_allowance = coalesce(p_monthly_allowance, monthly_credit_allowance),
+    updated_at = now()
+  where id = p_user_id
+    and (credits_balance + p_delta) >= 0
+  returning credits_balance into v_new_balance;
+
+  if not found then
+    raise exception 'Insufficient credit balance or profile not found';
+  end if;
+
+  if p_delta <> 0 then
+    insert into public.credit_ledger (user_id, delta_credits, reason, notes)
+    values (p_user_id, p_delta, p_reason, p_notes);
+  end if;
+
+  return v_new_balance;
+end;
+$$;

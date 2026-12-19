@@ -143,7 +143,7 @@ export function GoldstreamApp({
       })
       .catch(() => {});
 
-    fetch("/api/vidu/status", { cache: "no-store" })
+    authFetch("/api/vidu/status", { cache: "no-store" })
       .then((res) => res.json())
       .then((data) => {
         if (typeof data?.has_server_key === "boolean") {

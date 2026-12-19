@@ -16,6 +16,7 @@ const isPublicRoute = createRouteMatcher([
   "/api/auth/me",
   "/api/pricing",
   "/api/billing/bachs/webhook",
+  "/api/webhooks/clerk",
   "/api/vidu/status",
   "/api/vidu/obs/(.*)",
 ]);
@@ -31,10 +32,16 @@ function getClerkHandler(publishableKey: string, secretKey: string): NextMiddlew
       async (auth, req) => {
         if (!isPublicRoute(req)) {
           const { userId } = await auth();
+          const hasBearer = Boolean(
+            req.headers.get("authorization")?.match(/^Bearer\s+/i)
+          );
           if (
             !userId &&
+            !hasBearer &&
             (req.nextUrl.pathname.startsWith("/api/storage") ||
-              req.nextUrl.pathname.startsWith("/api/email"))
+              req.nextUrl.pathname.startsWith("/api/email") ||
+              req.nextUrl.pathname.startsWith("/api/vidu/proxy") ||
+              req.nextUrl.pathname.startsWith("/api/admin"))
           ) {
             return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
           }

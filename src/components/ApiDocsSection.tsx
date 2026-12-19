@@ -10,6 +10,7 @@ import {
   ExternalLink,
   BookOpen,
 } from "lucide-react";
+import { authFetch } from "@/lib/clerk-client-auth";
 import {
   VIDU_ENDPOINTS,
   VIDU_DOC_SOURCE,
@@ -123,7 +124,7 @@ export function ApiDocsSection({
     );
 
     try {
-      const res = await fetch("/api/vidu/proxy", {
+      const res = await authFetch("/api/vidu/proxy", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({

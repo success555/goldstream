@@ -1,4 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
+import { getGoldstreamSessionContext, isClerkConfigured } from "@/lib/auth";
+import { getSupabaseAdmin, isSupabaseConfigured } from "@/lib/supabase";
+import {
+  generateObsAccessKey,
+  getObsSession,
+  setObsSession,
+} from "@/lib/obs-session-store";
 import { DEFAULT_VIDU_HOST } from "@/lib/vidu-docs";
 
 interface ProxyRequestBody {
@@ -11,10 +18,20 @@ interface ProxyRequestBody {
 }
 
 const ALLOWED_PATHS = ["/live/v1/streams", "/live/v1/lives/", "/live/s_editing/"];
+const ALLOWED_VIDU_HOSTS = new Set(["api.vidu.com", "api.vidu.cn"]);
 
 function isValidAllowedPath(path: string): boolean {
-  if (!path.startsWith("/") || path.includes("..")) return false;
-  return ALLOWED_PATHS.some((prefix) => path.startsWith(prefix));
+  if (!path.startsWith("/") || path.includes("..") || path.includes("//")) {
+    return false;
+  }
+  if (!ALLOWED_PATHS.some((prefix) => path.startsWith(prefix))) {
+    return false;
+  }
+  if (path.startsWith("/live/v1/lives/")) {
+    const idPart = path.slice("/live/v1/lives/".length).split("?")[0];
+    return /^[a-zA-Z0-9_-]{4,64}$/.test(idPart);
+  }
+  return true;
 }
 
 function buildDemoResponse(
@@ -60,16 +77,17 @@ function buildDemoResponse(
         id: liveId,
         status: "waiting",
         model: body?.model ?? "vidu-s3",
-        resolution: body?.resolution ?? "720p",
+        resolution: body?.resolution ?? "1080p",
       },
       rtc: {
-        provider: "managed_rtc",
+        provider: "artc",
         app_id: "app_vidu_managed_rtc",
         channel_id: `ch_${liveId}`,
         user_id: `user_${idSuffix}`,
         render_uid: `render_${idSuffix}`,
         token: `rtc_tok_${idSuffix}`,
       },
+      render_uid: `render_${idSuffix}`,
       client_secret: secret,
       conn_id: `conn_${idSuffix}`,
       ws_url: `wss://api.vidu.com/live/s_editing/realtime/${liveId}/stream?conn_id=conn_${idSuffix}&client_secret=${secret}`,
@@ -85,9 +103,9 @@ function buildDemoResponse(
       status: "running",
       model: "vidu-s3",
       duration_seconds: 142,
-      resolution: "720p",
+      resolution: "1080p",
       billing: {
-        credits_used: 3.55,
+        credits_used: 142,
         unit: "credits",
       },
       queried_at: nowIso,
@@ -104,16 +122,30 @@ function buildDemoResponse(
 }
 
 export async function POST(req: NextRequest) {
+  const ctx = await getGoldstreamSessionContext(req);
+  if (isClerkConfigured() && (!ctx.signedIn || !ctx.user?.clerkUserId)) {
+    return NextResponse.json(
+      { error: "Authentication required to access stream sessions." },
+      { status: 401 }
+    );
+  }
+
   let payload: ProxyRequestBody;
   try {
     payload = (await req.json()) as ProxyRequestBody;
   } catch {
-    return NextResponse.json({ error: "Invalid JSON request body" }, { status: 400 });
+    return NextResponse.json(
+      { error: "Invalid JSON request body" },
+      { status: 400 }
+    );
   }
 
   const method = payload.method;
-  const path = (payload.path || "").trim();
+  if (!["GET", "POST", "WSS"].includes(method)) {
+    return NextResponse.json({ error: "Invalid method" }, { status: 400 });
+  }
 
+  const path = (payload.path || "").trim();
   if (!isValidAllowedPath(path)) {
     return NextResponse.json(
       { error: "Path must target a valid Vidu S3-Editing endpoint." },
@@ -121,33 +153,102 @@ export async function POST(req: NextRequest) {
     );
   }
 
+  // Only admins may override token or host
+  if ((payload.customToken || payload.customHost) && !ctx.isAdmin) {
+    return NextResponse.json(
+      { error: "Only admins can override API host or token." },
+      { status: 403 }
+    );
+  }
+
   const serverToken = process.env.VIDU_API_KEY?.trim();
-  const activeToken = payload.customToken?.trim() || serverToken;
-  const useDemo = payload.demoMode || !activeToken || method === "WSS";
+  const activeToken =
+    ctx.isAdmin && payload.customToken?.trim()
+      ? payload.customToken.trim()
+      : serverToken;
+  const useDemo = Boolean(payload.demoMode) || !activeToken || method === "WSS";
 
   if (useDemo) {
+    const demoData = buildDemoResponse(method, path, payload.body);
+    let obsAccessKey: string | undefined;
+    if (path.startsWith("/live/v1/streams")) {
+      const live = demoData.live as { id?: string } | undefined;
+      if (live?.id) {
+        obsAccessKey = generateObsAccessKey();
+        setObsSession({
+          liveId: String(live.id),
+          active: true,
+          demoMode: true,
+          model: String(payload.body?.model ?? "vidu-s3"),
+          outputMode: "subject_and_bg",
+          resolution: String(payload.body?.resolution ?? "1080p"),
+          renderUid:
+            typeof demoData.render_uid === "string"
+              ? demoData.render_uid
+              : undefined,
+          ownerClerkUserId: ctx.user?.clerkUserId,
+          obsAccessKey,
+          updatedAt: new Date().toISOString(),
+        });
+      }
+    }
     return NextResponse.json({
       mode: "demo",
       status: 200,
       latency_ms: 42,
       upstream_url: `${DEFAULT_VIDU_HOST}${path}`,
-      data: buildDemoResponse(method, path, payload.body),
+      obsAccessKey,
+      data: demoData,
     });
   }
 
-  let baseHost = DEFAULT_VIDU_HOST;
-  const candidateHost = payload.customHost?.trim() || process.env.VIDU_API_HOST?.trim();
-  if (candidateHost) {
-    try {
-      const parsed = new URL(candidateHost);
-      if (parsed.protocol === "https:") {
-        baseHost = parsed.origin;
-      }
-    } catch {
-      return NextResponse.json({ error: "Invalid customHost URL." }, { status: 400 });
+  // Enforce available Goldstream credit balance before spending real Vidu credits
+  if (
+    method === "POST" &&
+    path.startsWith("/live/v1/streams") &&
+    !ctx.isAdmin
+  ) {
+    const creditBalance = ctx.profile
+      ? Number(ctx.profile.credits_balance ?? 0)
+      : Number(ctx.fallbackBilling?.creditsBalance ?? 0);
+    if (creditBalance <= 0) {
+      return NextResponse.json(
+        {
+          error:
+            "Insufficient Goldstream credits. Choose a paid plan or contact support to fund your balance.",
+        },
+        { status: 402 }
+      );
     }
   }
 
+  // Validate upstream host against explicit allowlist (prevents SSRF + API key exfiltration)
+  let baseHost = DEFAULT_VIDU_HOST;
+  const candidateHost =
+    (ctx.isAdmin ? payload.customHost?.trim() : "") ||
+    process.env.VIDU_API_HOST?.trim();
+  if (candidateHost) {
+    try {
+      const parsed = new URL(candidateHost);
+      if (
+        parsed.protocol !== "https:" ||
+        !ALLOWED_VIDU_HOSTS.has(parsed.hostname.toLowerCase())
+      ) {
+        return NextResponse.json(
+          { error: "Unsupported Vidu API host." },
+          { status: 400 }
+        );
+      }
+      baseHost = parsed.origin;
+    } catch {
+      return NextResponse.json(
+        { error: "Invalid customHost URL." },
+        { status: 400 }
+      );
+    }
+  }
+
+  // Never forward serverToken if admin passed a customHost without their own token unless host is allowlisted
   const targetUrl = `${baseHost}${path}`;
   const startedAt = Date.now();
 
@@ -170,11 +271,72 @@ export async function POST(req: NextRequest) {
       // Keep text response when upstream does not return JSON
     }
 
+    let obsAccessKey: string | undefined;
+    if (
+      upstreamRes.ok &&
+      method === "POST" &&
+      path.startsWith("/live/v1/streams") &&
+      parsedData &&
+      typeof parsedData === "object"
+    ) {
+      const dataObj = parsedData as Record<string, unknown>;
+      const live = dataObj.live as { id?: string | number } | undefined;
+      const liveId =
+        live?.id !== undefined && live?.id !== null ? String(live.id) : "";
+
+      if (liveId) {
+        const existingObs = getObsSession(liveId);
+        obsAccessKey = existingObs?.obsAccessKey ?? generateObsAccessKey();
+        const rtcObj = (dataObj.rtc || dataObj.managed_rtc) as
+          | { render_uid?: string }
+          | undefined;
+        const renderUid =
+          typeof dataObj.render_uid === "string"
+            ? dataObj.render_uid
+            : rtcObj?.render_uid;
+
+        setObsSession({
+          liveId,
+          active: true,
+          demoMode: false,
+          model: String(payload.body?.model ?? "vidu-s3"),
+          outputMode: "subject_and_bg",
+          resolution: String(payload.body?.resolution ?? "1080p"),
+          renderUid,
+          ownerClerkUserId: ctx.user?.clerkUserId,
+          obsAccessKey,
+          updatedAt: new Date().toISOString(),
+        });
+
+        // Register authoritative stream session record when Supabase is available
+        if (isSupabaseConfigured() && ctx.profile) {
+          const supabase = getSupabaseAdmin();
+          if (supabase) {
+            await supabase
+              .from("stream_sessions")
+              .upsert(
+                {
+                  user_id: ctx.profile.id,
+                  vidu_live_id: liveId,
+                  model: String(payload.body?.model ?? "vidu-s3"),
+                  resolution: String(payload.body?.resolution ?? "1080p"),
+                  status: "waiting",
+                  started_at: new Date().toISOString(),
+                },
+                { onConflict: "vidu_live_id" }
+              )
+              .then(() => {});
+          }
+        }
+      }
+    }
+
     return NextResponse.json({
       mode: "live",
       status: upstreamRes.status,
       latency_ms: latencyMs,
       upstream_url: targetUrl,
+      obsAccessKey,
       data: parsedData,
     });
   } catch (err) {

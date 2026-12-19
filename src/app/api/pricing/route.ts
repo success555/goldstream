@@ -20,7 +20,7 @@ export async function GET(req: NextRequest) {
       source,
       canEdit: Boolean(ctx.signedIn && ctx.isAdmin),
       bachsConfigured: bachs.configured,
-      bachsSandbox: bachs.sandbox,
+      bachsSandbox: ctx.isAdmin ? bachs.sandbox : undefined,
       currency: bachs.currency,
     },
     { headers: { "Cache-Control": "no-store, max-age=0" } }

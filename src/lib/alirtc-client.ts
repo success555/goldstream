@@ -2,6 +2,8 @@
 
 const ALIRTC_SDK_URL =
   "https://g.alicdn.com/apsara-media-box/imp-web-rtc/7.1.9/aliyun-rtc-sdk.js";
+const ALIRTC_SDK_INTEGRITY =
+  "sha384-gsmtiwEetIBwVqc2+k54DXCI8jY1FToUBqL651e25rnYqrZfcbPQoYyEYI6kthUD";
 
 export interface AliRtcCredentials {
   provider?: string;
@@ -85,6 +87,8 @@ export function loadAliRtcSdk(): Promise<AliRtcStatic> {
 
     const script = document.createElement("script");
     script.src = ALIRTC_SDK_URL;
+    script.integrity = ALIRTC_SDK_INTEGRITY;
+    script.crossOrigin = "anonymous";
     script.async = true;
     script.onload = () => {
       if (window.AliRtcEngine) {

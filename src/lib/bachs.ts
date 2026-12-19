@@ -142,13 +142,25 @@ export function verifyBachsWebhookSignature(
     ? [`${timestampPart}.${rawBody}`, rawBody]
     : [rawBody];
 
+  if (timestampPart) {
+    const tsNum = Number(timestampPart);
+    if (Number.isFinite(tsNum)) {
+      const tsMs = tsNum > 1e12 ? tsNum : tsNum * 1000;
+      if (Math.abs(Date.now() - tsMs) > 5 * 60 * 1000) {
+        return false;
+      }
+    }
+  }
+
+  const normalizedSig = sigCandidate.toLowerCase();
   for (const candidatePayload of payloadsToTry) {
     const expectedHex = crypto
       .createHmac("sha256", secret)
       .update(candidatePayload, "utf8")
-      .digest("hex");
+      .digest("hex")
+      .toLowerCase();
 
-    const a = Buffer.from(sigCandidate, "utf8");
+    const a = Buffer.from(normalizedSig, "utf8");
     const b = Buffer.from(expectedHex, "utf8");
     if (a.length === b.length && crypto.timingSafeEqual(a, b)) {
       return true;

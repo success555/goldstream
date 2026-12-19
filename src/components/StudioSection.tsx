@@ -60,6 +60,7 @@ interface ProxyResult {
   status: number;
   latency_ms?: number;
   upstream_url?: string;
+  obsAccessKey?: string;
   data?: Record<string, unknown>;
   error?: string;
 }
@@ -149,6 +150,7 @@ export function StudioSection({
   const [remoteOutputActive, setRemoteOutputActive] = useState(false);
   const [releaseCameraTrigger, setReleaseCameraTrigger] = useState(0);
   const [showAdminStreamControls, setShowAdminStreamControls] = useState(false);
+  const [obsAccessKey, setObsAccessKey] = useState<string | null>(null);
   const [result, setResult] = useState<ProxyResult | null>(null);
   const [copied, setCopied] = useState(false);
   const [creditsSummary, setCreditsSummary] =
@@ -248,9 +250,12 @@ export function StudioSection({
 
     const pollObsSignals = async () => {
       try {
-        const res = await fetch(`/api/vidu/obs/${encodeURIComponent(liveId)}`, {
-          cache: "no-store",
-        });
+        const res = await authFetch(
+          `/api/vidu/obs/${encodeURIComponent(liveId)}`,
+          {
+            cache: "no-store",
+          }
+        );
         if (!res.ok || cancelled) return;
         const obsState = (await res.json()) as ObsSessionState;
 
@@ -284,7 +289,7 @@ export function StudioSection({
               );
             });
             if (pc.localDescription?.sdp && !cancelled) {
-              await fetch(`/api/vidu/obs/${encodeURIComponent(liveId)}`, {
+              await authFetch(`/api/vidu/obs/${encodeURIComponent(liveId)}`, {
                 method: "PUT",
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({
@@ -325,7 +330,7 @@ export function StudioSection({
   ) => {
     if (!file) return;
     try {
-      await fetch("/api/storage/upload", {
+      await authFetch("/api/storage/upload", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -391,28 +396,27 @@ export function StudioSection({
       demoMode,
       model,
       outputMode,
-      prompt,
       resolution,
-      targetImageDataUri: targetImage?.dataUri ?? null,
-      backgroundImageDataUri: backgroundImage?.dataUri ?? null,
-      wsUrl: activeSession?.wsUrl,
-      clientSecret: activeSession?.clientSecret,
-      rtc: activeSession?.rtc,
+      renderUid: activeSession?.renderUid,
       updatedAt: new Date().toISOString(),
     };
 
-    if (typeof BroadcastChannel !== "undefined") {
-      const channel = new BroadcastChannel("goldstream-obs-sync");
-      channel.postMessage(statePayload);
-      channel.close();
-    }
-
     try {
-      await fetch(`/api/vidu/obs/${encodeURIComponent(liveId)}`, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(statePayload),
-      });
+      const obsRes = await authFetch(
+        `/api/vidu/obs/${encodeURIComponent(liveId)}`,
+        {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          keepalive: !active,
+          body: JSON.stringify(statePayload),
+        }
+      );
+      if (obsRes.ok) {
+        const saved = (await obsRes.json()) as { obsAccessKey?: string };
+        if (saved.obsAccessKey) {
+          setObsAccessKey(saved.obsAccessKey);
+        }
+      }
     } catch {
       // Ignore non-blocking OBS state sync errors
     }
@@ -479,13 +483,14 @@ export function StudioSection({
     setWsAcked(false);
     setRtcJoined(false);
     setRemoteOutputActive(false);
+    setObsAccessKey(null);
     setWsLogs([]);
 
     setIsLoading(true);
     setMobilePane("preview");
 
     try {
-      const res = await fetch("/api/vidu/proxy", {
+      const res = await authFetch("/api/vidu/proxy", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -501,6 +506,9 @@ export function StudioSection({
       setResult(json);
 
       if (res.ok && json.status >= 200 && json.status < 300) {
+        if (json.obsAccessKey) {
+          setObsAccessKey(json.obsAccessKey);
+        }
         setSessionActive(true);
         sessionStartedAtRef.current = Date.now();
         const parsedSession = extractEditingSessionInfo(
@@ -598,13 +606,13 @@ export function StudioSection({
         setSessionActive(false);
         const upstreamReason = (json.data as { reason?: string } | undefined)?.reason;
         const upstreamMsg = (json.data as { message?: string } | undefined)?.message;
-        if (!isAdmin) {
-          setValidationError(
-            upstreamReason === "CreditInsufficient"
-              ? "Streaming credits are currently unavailable. Please contact support or try again later."
-              : upstreamMsg || json.error || "Unable to start live stream. Please try again."
-          );
-        }
+        setValidationError(
+          upstreamReason === "CreditInsufficient"
+            ? isAdmin
+              ? "Vidu account has insufficient credits (CreditInsufficient)."
+              : "Streaming credits are currently unavailable. Please contact support or try again later."
+            : upstreamMsg || json.error || "Unable to start live stream. Please try again."
+        );
       }
     } catch (err) {
       setSessionActive(false);
@@ -688,7 +696,9 @@ export function StudioSection({
   };
 
   const obsDisplayUrl = editingSession
-    ? `${originUrl}/obs/${editingSession.liveId}?hud=0`
+    ? `${originUrl}/obs/${editingSession.liveId}?hud=0${
+        obsAccessKey ? `&key=${encodeURIComponent(obsAccessKey)}` : ""
+      }`
     : "";
 
   const handleCopyObsUrl = async () => {

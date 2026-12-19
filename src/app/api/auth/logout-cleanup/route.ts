@@ -5,7 +5,11 @@ import {
   isClerkConfigured,
 } from "@/lib/auth";
 import { getSupabaseAdmin, isSupabaseConfigured } from "@/lib/supabase";
-import { updateObsSession } from "@/lib/obs-session-store";
+import {
+  deactivateObsSessionsForUser,
+  getObsSession,
+  updateObsSession,
+} from "@/lib/obs-session-store";
 
 export const dynamic = "force-dynamic";
 
@@ -15,6 +19,11 @@ interface LogoutCleanupBody {
 }
 
 export async function POST(req: NextRequest) {
+  const ctx = await getGoldstreamSessionContext(req);
+  if (isClerkConfigured() && (!ctx.signedIn || !ctx.user?.clerkUserId)) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+
   let body: LogoutCleanupBody = {};
   try {
     body = (await req.json()) as LogoutCleanupBody;
@@ -22,11 +31,24 @@ export async function POST(req: NextRequest) {
     body = {};
   }
 
-  const endedObsIds: string[] = [];
+  const endedObsIds = new Set<string>();
+  if (ctx.user?.clerkUserId) {
+    for (const id of deactivateObsSessionsForUser(ctx.user.clerkUserId)) {
+      endedObsIds.add(id);
+    }
+  }
+
   if (Array.isArray(body.liveIds)) {
     for (const rawId of body.liveIds) {
       const liveId = typeof rawId === "string" ? rawId.trim() : "";
       if (!liveId) continue;
+      const existing = getObsSession(liveId);
+      if (!existing) continue;
+      const canStop =
+        ctx.isAdmin ||
+        (Boolean(existing.ownerClerkUserId) &&
+          existing.ownerClerkUserId === ctx.user?.clerkUserId);
+      if (!canStop) continue;
       const updated = updateObsSession(liveId, {
         active: false,
         obsOfferSdp: null,
@@ -34,12 +56,11 @@ export async function POST(req: NextRequest) {
         obsNeedsOffer: false,
       });
       if (updated) {
-        endedObsIds.push(liveId);
+        endedObsIds.add(liveId);
       }
     }
   }
 
-  const ctx = await getGoldstreamSessionContext(req);
   let endedDbSessions = 0;
   let revokedClerkSessions = 0;
 
@@ -84,7 +105,7 @@ export async function POST(req: NextRequest) {
 
   return NextResponse.json({
     ok: true,
-    endedObsIds,
+    endedObsIds: [...endedObsIds],
     endedDbSessions,
     revokedClerkSessions,
   });

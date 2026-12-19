@@ -2,7 +2,7 @@
 
 import React, { Suspense, useEffect, useRef, useState } from "react";
 import { useParams, useSearchParams } from "next/navigation";
-import type { ObsSessionState } from "@/lib/obs-session-store";
+import type { PublicObsSessionState } from "@/lib/obs-session-store";
 
 async function waitForIceGatheringComplete(
   pc: RTCPeerConnection,
@@ -29,10 +29,12 @@ function ObsDisplayInner() {
   const params = useParams<{ liveId: string }>();
   const searchParams = useSearchParams();
   const liveId = params?.liveId ?? "";
+  const obsKey = searchParams.get("key") ?? "";
   const showHud = searchParams.get("hud") !== "0";
 
-  const [session, setSession] = useState<ObsSessionState | null>(null);
+  const [session, setSession] = useState<PublicObsSessionState | null>(null);
   const [notFound, setNotFound] = useState(false);
+  const [unauthorized, setUnauthorized] = useState(false);
   const [hasLiveVideo, setHasLiveVideo] = useState(false);
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -43,6 +45,9 @@ function ObsDisplayInner() {
   useEffect(() => {
     if (!liveId) return;
     let cancelled = false;
+    const obsApiUrl = `/api/vidu/obs/${encodeURIComponent(liveId)}${
+      obsKey ? `?key=${encodeURIComponent(obsKey)}` : ""
+    }`;
 
     const cleanupPeer = () => {
       if (peerRef.current) {
@@ -56,9 +61,10 @@ function ObsDisplayInner() {
       }
     };
 
-    const handleSessionState = async (data: ObsSessionState) => {
+    const handleSessionState = async (data: PublicObsSessionState) => {
       setSession(data);
       setNotFound(false);
+      setUnauthorized(false);
 
       if (!data.active) {
         requestedOfferRef.current = false;
@@ -68,10 +74,10 @@ function ObsDisplayInner() {
 
       if (!data.obsOfferSdp && !requestedOfferRef.current) {
         requestedOfferRef.current = true;
-        void fetch(`/api/vidu/obs/${encodeURIComponent(liveId)}`, {
+        void fetch(obsApiUrl, {
           method: "PUT",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ obsNeedsOffer: true }),
+          body: JSON.stringify({ obsNeedsOffer: true, obsKey }),
         }).catch(() => {});
       }
 
@@ -116,12 +122,13 @@ function ObsDisplayInner() {
           await waitForIceGatheringComplete(pc);
 
           if (pc.localDescription?.sdp && !cancelled) {
-            await fetch(`/api/vidu/obs/${encodeURIComponent(liveId)}`, {
+            await fetch(obsApiUrl, {
               method: "PUT",
               headers: { "Content-Type": "application/json" },
               body: JSON.stringify({
                 obsAnswerSdp: pc.localDescription.sdp,
                 obsNeedsOffer: false,
+                obsKey,
               }),
             });
           }
@@ -133,14 +140,18 @@ function ObsDisplayInner() {
 
     const loadSession = async () => {
       try {
-        const res = await fetch(`/api/vidu/obs/${encodeURIComponent(liveId)}`, {
+        const res = await fetch(obsApiUrl, {
           cache: "no-store",
         });
+        if (res.status === 401 || res.status === 403) {
+          if (!cancelled) setUnauthorized(true);
+          return;
+        }
         if (!res.ok) {
           if (!cancelled) setNotFound(true);
           return;
         }
-        const data = (await res.json()) as ObsSessionState;
+        const data = (await res.json()) as PublicObsSessionState;
         if (!cancelled) {
           await handleSessionState(data);
         }
@@ -152,24 +163,12 @@ function ObsDisplayInner() {
     void loadSession();
     const interval = setInterval(loadSession, 1200);
 
-    let channel: BroadcastChannel | null = null;
-    if (typeof BroadcastChannel !== "undefined") {
-      channel = new BroadcastChannel("goldstream-obs-sync");
-      channel.onmessage = (ev) => {
-        const incoming = ev.data as ObsSessionState | undefined;
-        if (incoming?.liveId === liveId && !cancelled) {
-          void handleSessionState(incoming);
-        }
-      };
-    }
-
     return () => {
       cancelled = true;
       clearInterval(interval);
-      channel?.close();
       cleanupPeer();
     };
-  }, [liveId]);
+  }, [liveId, obsKey]);
 
   return (
     <div className="relative flex h-screen w-screen items-center justify-center overflow-hidden bg-black text-white">
@@ -186,14 +185,18 @@ function ObsDisplayInner() {
       {!hasLiveVideo && (
         <div className="relative z-10 px-6 text-center">
           <p className="text-sm font-semibold text-zinc-200">
-            {notFound
+            {unauthorized
+              ? "Missing or invalid OBS stream key."
+              : notFound
               ? `Waiting for Goldstream session "${liveId}"...`
               : session?.active
               ? "Connecting live transformed camera output..."
               : "Goldstream OBS Display Standby"}
           </p>
           <p className="mt-1.5 font-mono text-xs text-zinc-400">
-            {session?.active
+            {unauthorized
+              ? "Copy the full OBS Display Stream Link (including ?key=...) from Goldstream Studio."
+              : session?.active
               ? "Keep the Goldstream Studio tab open while streaming transformed video to OBS."
               : "Start Live Transform in Goldstream Studio"}
           </p>
@@ -214,9 +217,9 @@ function ObsDisplayInner() {
           <span className="font-mono text-[11px] font-semibold text-white">
             Goldstream OBS &bull; {liveId}
           </span>
-          {session?.rtc?.render_uid && (
+          {session?.renderUid && (
             <span className="font-mono text-[10px] text-amber-300">
-              {session.rtc.render_uid}
+              {session.renderUid}
             </span>
           )}
         </div>

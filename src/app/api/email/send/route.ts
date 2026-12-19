@@ -20,9 +20,12 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  const ctx = await getGoldstreamSessionContext();
-  if (ctx.clerkConfigured && !ctx.signedIn) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  const ctx = await getGoldstreamSessionContext(req);
+  if (!ctx.signedIn || !ctx.isAdmin) {
+    return NextResponse.json(
+      { error: "Admin access required" },
+      { status: ctx.signedIn ? 403 : 401 }
+    );
   }
 
   let body: SendEmailBody;

@@ -11,12 +11,21 @@ export function isResendConfigured(): boolean {
   return Boolean(process.env.RESEND_API_KEY?.trim());
 }
 
+function escapeHtml(value: unknown): string {
+  return String(value ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
 function buildEmailContent(
   template: EmailTemplateType,
   meta?: Record<string, string | number>
 ): { subject: string; html: string } {
   if (template === "welcome") {
-    const name = meta?.name ? ` ${meta.name}` : "";
+    const name = meta?.name ? ` ${escapeHtml(meta.name)}` : "";
     return {
       subject: "Welcome to Goldstream — Your Live Studio is Ready",
       html: `<div style="font-family:sans-serif;background:#09090b;color:#f4f4f5;padding:24px;border-radius:12px;">
@@ -27,31 +36,37 @@ function buildEmailContent(
   }
 
   if (template === "low_credits") {
+    const credits = escapeHtml(meta?.credits ?? 0);
     return {
       subject: "Goldstream Alert: Low Streaming Credits Remaining",
       html: `<div style="font-family:sans-serif;background:#09090b;color:#f4f4f5;padding:24px;border-radius:12px;">
         <h2 style="color:#fbbf24;">Low Credit Balance</h2>
-        <p>You have <strong>${meta?.credits ?? 0} credits</strong> left on your Goldstream account. Upgrade or renew your plan to keep streaming uninterrupted.</p>
+        <p>You have <strong>${credits} credits</strong> left on your Goldstream account. Upgrade or renew your plan to keep streaming uninterrupted.</p>
       </div>`,
     };
   }
 
   if (template === "plan_activated") {
+    const planLabel = escapeHtml(meta?.plan ?? "Goldstream");
+    const credits = escapeHtml(meta?.credits ?? 0);
     return {
-      subject: `Goldstream ${meta?.plan ?? ""} Plan Activated`,
+      subject: `Goldstream ${String(meta?.plan ?? "").replace(/[\r\n]/g, "")} Plan Activated`,
       html: `<div style="font-family:sans-serif;background:#09090b;color:#f4f4f5;padding:24px;border-radius:12px;">
-        <h2 style="color:#fbbf24;">Plan Activated: ${meta?.plan ?? "Goldstream"}</h2>
-        <p><strong>${meta?.credits ?? 0} monthly credits</strong> have been added to your account.</p>
+        <h2 style="color:#fbbf24;">Plan Activated: ${planLabel}</h2>
+        <p><strong>${credits} monthly credits</strong> have been added to your account.</p>
       </div>`,
     };
   }
 
+  const liveId = escapeHtml(meta?.liveId ?? "N/A");
+  const durationSeconds = escapeHtml(meta?.durationSeconds ?? 0);
+  const creditsUsed = escapeHtml(meta?.creditsUsed ?? 0);
   return {
-    subject: `Goldstream Session Summary (${meta?.liveId ?? "live"})`,
+    subject: `Goldstream Session Summary (${String(meta?.liveId ?? "live").replace(/[\r\n]/g, "")})`,
     html: `<div style="font-family:sans-serif;background:#09090b;color:#f4f4f5;padding:24px;border-radius:12px;">
       <h2 style="color:#fbbf24;">Live Stream Session Receipt</h2>
-      <p>Session ID: <code>${meta?.liveId ?? "N/A"}</code></p>
-      <p>Duration: <strong>${meta?.durationSeconds ?? 0}s</strong> &bull; Credits used: <strong>${meta?.creditsUsed ?? 0}</strong></p>
+      <p>Session ID: <code>${liveId}</code></p>
+      <p>Duration: <strong>${durationSeconds}s</strong> &bull; Credits used: <strong>${creditsUsed}</strong></p>
     </div>`,
   };
 }

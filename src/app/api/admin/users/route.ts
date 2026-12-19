@@ -309,31 +309,67 @@ export async function PATCH(req: NextRequest) {
       }
 
       if (Object.keys(updates).length > 0) {
-        const { error: updateError } = await supabase
-          .from("profiles")
-          .update(updates)
-          .eq("id", existing.id);
+        // Attempt atomic balance update via Postgres RPC when changing credits
+        if (sbTotalDelta !== 0) {
+          const rpcRes = await supabase.rpc("apply_credit_adjustment", {
+            p_user_id: existing.id,
+            p_delta: sbTotalDelta,
+            p_reason: body.plan ? "subscription_grant" : "admin_adjustment",
+            p_notes: ledgerNote,
+            p_active_plan: body.plan ?? null,
+            p_monthly_allowance: body.plan ? planCreditsToAdd : null,
+          });
 
-        if (updateError) {
-          supabaseNotice = updateError.message;
-        } else {
-          storageMode = "supabase";
-          finalBalance = sbNextBalance;
-          finalPlan = body.plan ?? String(existing.active_plan || "none");
-          finalDelta = sbTotalDelta;
-
-          if (sbTotalDelta !== 0) {
-            const { error: ledgerError } = await supabase
-              .from("credit_ledger")
-              .insert({
-                user_id: existing.id,
-                delta_credits: sbTotalDelta,
-                reason: body.plan ? "subscription_grant" : "admin_adjustment",
-                notes: ledgerNote,
-              });
-            if (ledgerError) {
-              supabaseNotice = ledgerError.message;
+          if (!rpcRes.error && typeof rpcRes.data === "number") {
+            if (body.role) {
+              await supabase
+                .from("profiles")
+                .update({ role: body.role })
+                .eq("id", existing.id);
             }
+            storageMode = "supabase";
+            finalBalance = rpcRes.data;
+            finalPlan = body.plan ?? String(existing.active_plan || "none");
+            finalDelta = sbTotalDelta;
+          } else {
+            const { error: updateError } = await supabase
+              .from("profiles")
+              .update(updates)
+              .eq("id", existing.id);
+
+            if (updateError) {
+              supabaseNotice = updateError.message;
+            } else {
+              storageMode = "supabase";
+              finalBalance = sbNextBalance;
+              finalPlan = body.plan ?? String(existing.active_plan || "none");
+              finalDelta = sbTotalDelta;
+
+              const { error: ledgerError } = await supabase
+                .from("credit_ledger")
+                .insert({
+                  user_id: existing.id,
+                  delta_credits: sbTotalDelta,
+                  reason: body.plan ? "subscription_grant" : "admin_adjustment",
+                  notes: ledgerNote,
+                });
+              if (ledgerError) {
+                supabaseNotice = ledgerError.message;
+              }
+            }
+          }
+        } else {
+          const { error: updateError } = await supabase
+            .from("profiles")
+            .update(updates)
+            .eq("id", existing.id);
+
+          if (updateError) {
+            supabaseNotice = updateError.message;
+          } else {
+            storageMode = "supabase";
+            finalBalance = sbNextBalance;
+            finalPlan = body.plan ?? String(existing.active_plan || "none");
           }
         }
       } else {

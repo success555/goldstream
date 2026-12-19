@@ -105,18 +105,54 @@ export async function uploadImageToSupabaseStorage(params: {
     return { stored: false, error: "Supabase not configured" };
   }
 
-  const match = params.dataUri.match(/^data:([^;]+);base64,(.+)$/);
+  const match = params.dataUri.match(/^data:(image\/(?:png|jpeg|jpg|webp));base64,([A-Za-z0-9+/=]+)$/i);
   if (!match) {
-    return { stored: false, error: "Invalid base64 image data URI" };
+    return {
+      stored: false,
+      error: "Only PNG, JPEG, or WebP base64 image data URIs are allowed.",
+    };
   }
 
-  const mimeType = match[1];
+  const rawMime = match[1].toLowerCase();
   const buffer = Buffer.from(match[2], "base64");
-  const ext = mimeType.includes("png")
-    ? "png"
-    : mimeType.includes("webp")
-    ? "webp"
-    : "jpg";
+  const maxBytes = 10 * 1024 * 1024;
+  if (buffer.length === 0 || buffer.length > maxBytes) {
+    return {
+      stored: false,
+      error: "Image size must be between 1 byte and 10 MiB.",
+    };
+  }
+
+  // Verify binary magic bytes to reject spoofed non-image files
+  const isPng =
+    buffer.length >= 8 &&
+    buffer[0] === 0x89 &&
+    buffer[1] === 0x50 &&
+    buffer[2] === 0x4e &&
+    buffer[3] === 0x47;
+  const isJpeg =
+    buffer.length >= 3 &&
+    buffer[0] === 0xff &&
+    buffer[1] === 0xd8 &&
+    buffer[2] === 0xff;
+  const isWebp =
+    buffer.length >= 12 &&
+    buffer.subarray(0, 4).toString("ascii") === "RIFF" &&
+    buffer.subarray(8, 12).toString("ascii") === "WEBP";
+
+  if (
+    (rawMime === "image/png" && !isPng) ||
+    ((rawMime === "image/jpeg" || rawMime === "image/jpg") && !isJpeg) ||
+    (rawMime === "image/webp" && !isWebp)
+  ) {
+    return {
+      stored: false,
+      error: "Uploaded file bytes do not match a valid PNG, JPEG, or WebP image.",
+    };
+  }
+
+  const mimeType = isPng ? "image/png" : isWebp ? "image/webp" : "image/jpeg";
+  const ext = isPng ? "png" : isWebp ? "webp" : "jpg";
   const bucket =
     params.assetType === "background"
       ? "goldstream-backgrounds"

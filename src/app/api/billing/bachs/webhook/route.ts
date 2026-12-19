@@ -81,20 +81,47 @@ export async function POST(req: NextRequest) {
         }
       }
 
-      const currentBalance = Number(profile.credits_balance ?? 0);
-      newBalance = currentBalance + creditsToAdd;
+      const noteKey = paymentRef
+        ? `bachs:${paymentRef}`
+        : `Bachs checkout (${tier.id})`;
 
-      const { error: updErr } = await supabase
-        .from("profiles")
-        .update({
-          active_plan: tier.id,
-          monthly_credit_allowance: tier.credits,
-          credits_balance: newBalance,
-        })
-        .eq("id", profile.id);
+      const rpcRes = await supabase.rpc("apply_credit_adjustment", {
+        p_user_id: profile.id,
+        p_delta: creditsToAdd,
+        p_reason: "subscription_grant",
+        p_notes: noteKey,
+        p_active_plan: tier.id,
+        p_monthly_allowance: tier.credits,
+      });
 
-      if (!updErr) {
+      if (!rpcRes.error && typeof rpcRes.data === "number") {
+        newBalance = rpcRes.data;
         credited = true;
+      } else {
+        const currentBalance = Number(profile.credits_balance ?? 0);
+        newBalance = currentBalance + creditsToAdd;
+
+        const { error: updErr } = await supabase
+          .from("profiles")
+          .update({
+            active_plan: tier.id,
+            monthly_credit_allowance: tier.credits,
+            credits_balance: newBalance,
+          })
+          .eq("id", profile.id);
+
+        if (!updErr) {
+          credited = true;
+          await supabase.from("credit_ledger").insert({
+            user_id: profile.id,
+            delta_credits: creditsToAdd,
+            reason: "subscription_grant",
+            notes: noteKey,
+          });
+        }
+      }
+
+      if (credited) {
         const periodEnd = new Date(
           Date.now() + 30 * 24 * 60 * 60 * 1000
         ).toISOString();
@@ -107,13 +134,6 @@ export async function POST(req: NextRequest) {
           status: "active",
           external_subscription_id: paymentRef || null,
           current_period_end: periodEnd,
-        });
-
-        await supabase.from("credit_ledger").insert({
-          user_id: profile.id,
-          delta_credits: creditsToAdd,
-          reason: "subscription_grant",
-          notes: paymentRef ? `bachs:${paymentRef}` : `Bachs checkout (${tier.id})`,
         });
       }
     }

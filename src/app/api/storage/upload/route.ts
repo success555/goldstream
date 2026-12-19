@@ -22,8 +22,8 @@ export async function POST(req: NextRequest) {
     });
   }
 
-  const ctx = await getGoldstreamSessionContext();
-  if (ctx.clerkConfigured && !ctx.signedIn) {
+  const ctx = await getGoldstreamSessionContext(req);
+  if (ctx.clerkConfigured && (!ctx.signedIn || !ctx.user?.clerkUserId)) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
