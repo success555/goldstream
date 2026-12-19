@@ -159,6 +159,16 @@ export function GoldstreamApp({
 
   const effectiveAdmin = realIsAdmin && !previewAsUser;
 
+  const handleLoggedOut = useCallback(() => {
+    setSignedIn(false);
+    setRealIsAdmin(false);
+    setPreviewAsUser(false);
+    setCreditBalance(0);
+    setCustomToken("");
+    setSettingsOpen(false);
+    setActiveTab("landing");
+  }, []);
+
   const handleTogglePreviewAsUser = () => {
     const next = !previewAsUser;
     setPreviewAsUser(next);
@@ -171,7 +181,12 @@ export function GoldstreamApp({
 
   return (
     <div className="gold-grid-bg min-h-screen pb-20 md:pb-8">
-      {clerkConfigured && <ClerkClientSync onSync={handleClerkClientSync} />}
+      {clerkConfigured && (
+        <ClerkClientSync
+          onSync={handleClerkClientSync}
+          onLoggedOut={handleLoggedOut}
+        />
+      )}
 
       <Navbar
         activeTab={activeTab}

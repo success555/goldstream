@@ -1,9 +1,15 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
-import { useAuth, useUser } from "@clerk/nextjs";
-import { setClerkTokenGetter } from "@/lib/clerk-client-auth";
+import { useAuth, useClerk, useUser } from "@clerk/nextjs";
+import {
+  authFetch,
+  dispatchGoldstreamLogoutEvent,
+  getRegisteredActiveLiveIds,
+  setClerkLogoutAction,
+  setClerkTokenGetter,
+} from "@/lib/clerk-client-auth";
 
 interface ClerkClientSyncProps {
   onSync: (state: {
@@ -11,28 +17,55 @@ interface ClerkClientSyncProps {
     isSignedIn: boolean;
     isAdmin: boolean;
   }) => void;
+  onLoggedOut?: () => void;
 }
 
-export function ClerkClientSync({ onSync }: ClerkClientSyncProps) {
+export function ClerkClientSync({ onSync, onLoggedOut }: ClerkClientSyncProps) {
   const { isLoaded, isSignedIn, getToken } = useAuth();
+  const { signOut } = useClerk();
   const { user } = useUser();
+  const wasSignedInRef = useRef<boolean | null>(null);
 
   useEffect(() => {
     setClerkTokenGetter(() => getToken());
+    setClerkLogoutAction(async () => {
+      await signOut({ redirectUrl: "/" });
+    });
     return () => {
       setClerkTokenGetter(null);
+      setClerkLogoutAction(null);
     };
-  }, [getToken]);
+  }, [getToken, signOut]);
 
   useEffect(() => {
     if (!isLoaded) return;
+
+    const nowSignedIn = Boolean(isSignedIn);
+    if (wasSignedInRef.current === true && !nowSignedIn) {
+      const liveIds = getRegisteredActiveLiveIds();
+      dispatchGoldstreamLogoutEvent();
+      if (liveIds.length > 0) {
+        void authFetch("/api/auth/logout-cleanup", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            liveIds,
+            revokeAllClerkSessions: false,
+          }),
+          keepalive: true,
+        }).catch(() => {});
+      }
+      onLoggedOut?.();
+    }
+    wasSignedInRef.current = nowSignedIn;
+
     const role = (user?.publicMetadata as { role?: string } | undefined)?.role;
     onSync({
       isLoaded: true,
-      isSignedIn: Boolean(isSignedIn),
-      isAdmin: Boolean(isSignedIn && role === "admin"),
+      isSignedIn: nowSignedIn,
+      isAdmin: Boolean(nowSignedIn && role === "admin"),
     });
-  }, [isLoaded, isSignedIn, user, onSync]);
+  }, [isLoaded, isSignedIn, user, onSync, onLoggedOut]);
 
   return null;
 }

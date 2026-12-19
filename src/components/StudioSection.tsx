@@ -39,7 +39,11 @@ import {
   type AliRtcSessionHandle,
 } from "@/lib/alirtc-client";
 import type { ObsSessionState } from "@/lib/obs-session-store";
-import { authFetch } from "@/lib/clerk-client-auth";
+import {
+  authFetch,
+  registerActiveLiveId,
+  unregisterActiveLiveId,
+} from "@/lib/clerk-client-auth";
 
 type OutputMode = "subject_and_bg" | "subject_only" | "background_only";
 
@@ -177,8 +181,38 @@ export function StudioSection({
     }
   }, [cameraState.stream, mobilePane, rtcJoined]);
 
+  const activeLiveIdRef = useRef<string | null>(null);
+  const stopSessionRef = useRef<() => void>(() => {});
+
   useEffect(() => {
+    activeLiveIdRef.current = editingSession?.liveId ?? null;
+  }, [editingSession?.liveId]);
+
+  useEffect(() => {
+    const endActiveSessions = () => {
+      stopSessionRef.current();
+    };
+    const onPageHide = () => {
+      const liveId = activeLiveIdRef.current;
+      socketHandleRef.current?.close();
+      void aliRtcHandleRef.current?.disconnect();
+      obsPeerRef.current?.close();
+      if (liveId && typeof navigator !== "undefined" && navigator.sendBeacon) {
+        navigator.sendBeacon(
+          "/api/auth/logout-cleanup",
+          new Blob(
+            [JSON.stringify({ liveIds: [liveId], revokeAllClerkSessions: false })],
+            { type: "application/json" }
+          )
+        );
+      }
+    };
+
+    window.addEventListener("goldstream:logout", endActiveSessions);
+    window.addEventListener("pagehide", onPageHide);
     return () => {
+      window.removeEventListener("goldstream:logout", endActiveSessions);
+      window.removeEventListener("pagehide", onPageHide);
       socketHandleRef.current?.close();
       void aliRtcHandleRef.current?.disconnect();
       obsPeerRef.current?.close();
@@ -475,6 +509,7 @@ export function StudioSection({
         );
         if (parsedSession) {
           setEditingSession(parsedSession);
+          registerActiveLiveId(parsedSession.liveId);
           void syncObsDisplayState(parsedSession.liveId, true, parsedSession);
           socketHandleRef.current = connectViduEditingSocket(
             parsedSession,
@@ -539,6 +574,7 @@ export function StudioSection({
               onHangup: (reason) => {
                 void aliRtcHandleRef.current?.disconnect();
                 aliRtcHandleRef.current = null;
+                unregisterActiveLiveId(parsedSession.liveId);
                 setSessionActive(false);
                 setWsAcked(false);
                 setRtcJoined(false);
@@ -614,6 +650,7 @@ export function StudioSection({
       outputVideoRef.current.srcObject = null;
     }
     if (editingSession) {
+      unregisterActiveLiveId(editingSession.liveId);
       void syncObsDisplayState(editingSession.liveId, false, editingSession);
       if (!demoMode && sessionStartedAtRef.current) {
         const elapsedSec = Math.max(
@@ -623,6 +660,7 @@ export function StudioSection({
         void authFetch("/api/dashboard/credits", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
+          keepalive: true,
           body: JSON.stringify({
             viduLiveId: editingSession.liveId,
             durationSeconds: elapsedSec,
@@ -639,6 +677,8 @@ export function StudioSection({
     setRtcJoined(false);
     setRemoteOutputActive(false);
   };
+
+  stopSessionRef.current = handleStopSession;
 
   const handleCopyJson = async () => {
     if (!result) return;
