@@ -27,14 +27,16 @@ function buildCsp(frameAncestors: string): string {
     "base-uri 'self'",
     `frame-ancestors ${frameAncestors}`,
     "object-src 'none'",
-    `form-action 'self' https://*.clerk.accounts.dev https://*.clerk.com https://checkout.bachs.io${extraClerk}`,
-    `script-src 'self' 'unsafe-inline' https://*.clerk.accounts.dev https://*.clerk.com https://g.alicdn.com${extraClerk}`,
+    `form-action 'self' https://*.clerk.accounts.dev https://*.clerk.com https://accounts.google.com https://checkout.bachs.io${extraClerk}`,
+    `script-src 'self' 'unsafe-inline' https://*.clerk.accounts.dev https://*.clerk.com https://*.protect.clerk.com https://challenges.cloudflare.com https://accounts.google.com https://apis.google.com https://g.alicdn.com${extraClerk}`,
     "style-src 'self' 'unsafe-inline'",
-    `img-src 'self' data: blob: https://img.clerk.com https://*.supabase.co${extraClerk}`,
+    `worker-src 'self' blob: https://challenges.cloudflare.com`,
+    "child-src 'self' blob:",
+    `img-src 'self' data: blob: https://img.clerk.com https://*.googleusercontent.com https://*.supabase.co${extraClerk}`,
     "media-src 'self' blob: mediastream: https://*.supabase.co",
     "font-src 'self' data:",
-    `frame-src 'self' https://*.clerk.accounts.dev https://*.clerk.com https://www.youtube.com https://player.vimeo.com${extraClerk}`,
-    `connect-src 'self' https://*.clerk.accounts.dev https://*.clerk.com https://api.clerk.com https://*.supabase.co wss://api.vidu.com wss://api.vidu.cn https://*.aliyuncs.com wss://*.aliyuncs.com${extraClerk}`,
+    `frame-src 'self' https://*.clerk.accounts.dev https://*.clerk.com https://*.protect.clerk.com https://challenges.cloudflare.com https://accounts.google.com https://www.youtube.com https://player.vimeo.com${extraClerk}`,
+    `connect-src 'self' https://*.clerk.accounts.dev https://*.clerk.com https://api.clerk.com https://*.protect.clerk.com:* https://challenges.cloudflare.com https://accounts.google.com https://oauth2.googleapis.com https://www.googleapis.com https://*.supabase.co wss://api.vidu.com wss://api.vidu.cn https://*.aliyuncs.com wss://*.aliyuncs.com${extraClerk}`,
   ].join("; ");
 }
 
