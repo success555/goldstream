@@ -18,11 +18,6 @@ export interface AliRtcCredentials {
 interface AliRtcEngineInstance {
   on: (event: string, cb: (...args: unknown[]) => void) => void;
   setChannelProfile?: (profile: string) => Promise<void> | void;
-  setVideoEncoderConfiguration?: (config: {
-    dimensions?: { width: number; height: number };
-    frameRate?: number;
-    bitrate?: number;
-  }) => Promise<void> | void;
   setDefaultPublishLocalAudioStream?: (enable: boolean) => Promise<void> | void;
   setDefaultPublishLocalVideoStream?: (enable: boolean) => Promise<void> | void;
   setDefaultSubscribeAllRemoteAudioStreams?: (
@@ -230,15 +225,6 @@ export async function connectAliRtcEditingStream(params: {
   });
 
   await engine.setChannelProfile?.("communication");
-  try {
-    await engine.setVideoEncoderConfiguration?.({
-      dimensions: { width: 1280, height: 720 },
-      frameRate: 24,
-      bitrate: 2000,
-    });
-  } catch {
-    // Non-fatal if browser/SDK version ignores custom encoder config
-  }
   await engine.setDefaultPublishLocalAudioStream?.(params.publishAudio ?? true);
   await engine.setDefaultPublishLocalVideoStream?.(true);
   await engine.setDefaultSubscribeAllRemoteAudioStreams?.(true);
@@ -255,7 +241,12 @@ export async function connectAliRtcEditingStream(params: {
   if (params.localVideoEl) {
     await engine.setLocalViewConfig?.(params.localVideoEl, 1);
   }
-  await engine.startPreview?.(1);
+  try {
+    await engine.startPreview?.(1);
+  } catch {
+    await new Promise((r) => setTimeout(r, 400));
+    await engine.startPreview?.(1);
+  }
   await engine.publishLocalVideoStream?.(true);
   params.onLog("Publishing default camera video to Vidu S3-Editing...");
 

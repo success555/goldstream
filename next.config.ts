@@ -48,7 +48,7 @@ function buildCsp(frameAncestors: string): string {
     "media-src 'self' blob: mediastream: https://*.supabase.co",
     "font-src 'self' data:",
     `frame-src 'self' https://*.clerk.accounts.dev https://*.clerk.com https://*.protect.clerk.com https://challenges.cloudflare.com https://accounts.google.com https://www.youtube.com https://player.vimeo.com${extraClerk}${extraClerkWildcard}`,
-    `connect-src 'self' https://*.clerk.accounts.dev https://*.clerk.com https://api.clerk.com https://clerk-telemetry.com https://*.clerk-telemetry.com https://img.clerk.com https://*.protect.clerk.com:* https://challenges.cloudflare.com https://accounts.google.com https://oauth2.googleapis.com https://www.googleapis.com https://*.supabase.co wss://api.vidu.com wss://api.vidu.cn https://*.aliyuncs.com wss://*.aliyuncs.com${extraClerk}${extraClerkWildcard}`,
+    `connect-src 'self' https://*.clerk.accounts.dev https://*.clerk.com https://api.clerk.com https://clerk-telemetry.com https://*.clerk-telemetry.com https://img.clerk.com https://*.protect.clerk.com:* https://challenges.cloudflare.com https://accounts.google.com https://oauth2.googleapis.com https://www.googleapis.com https://*.supabase.co https://*.aliyuncs.com https://*.alicdn.com https://time.akamai.com wss: wss://api.vidu.com wss://api.vidu.cn wss://*.aliyuncs.com${extraClerk}${extraClerkWildcard}`,
   ].join("; ");
 }
 

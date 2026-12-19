@@ -212,8 +212,11 @@ export async function POST(req: NextRequest) {
     }
   }
 
-  // Only admins may override token or host
-  if ((payload.customToken || payload.customHost) && !ctx.isAdmin) {
+  // Only admins may override token or non-default host
+  const normalizedCustomHost = payload.customHost?.trim().replace(/\/+$/, "") || "";
+  const isHostOverride =
+    normalizedCustomHost.length > 0 && normalizedCustomHost !== DEFAULT_VIDU_HOST;
+  if ((payload.customToken?.trim() || isHostOverride) && !ctx.isAdmin) {
     return NextResponse.json(
       { error: "Only admins can override API host or token." },
       { status: 403 }

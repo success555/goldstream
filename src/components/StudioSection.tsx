@@ -26,6 +26,7 @@ import {
   type UploadedImageValue,
 } from "@/components/ImageUploadField";
 import { redactSensitiveLog } from "@/lib/log-redaction";
+import { DEFAULT_VIDU_HOST } from "@/lib/vidu-docs";
 import {
   CameraSourceInput,
   type CameraStreamState,
@@ -118,7 +119,7 @@ export function StudioSection({
   const [targetImage, setTargetImage] = useState<UploadedImageValue | null>(null);
   const [backgroundImage, setBackgroundImage] =
     useState<UploadedImageValue | null>(null);
-  const [resolution, setResolution] = useState("1080p");
+  const [resolution, setResolution] = useState("720p");
 
   const [cameraState, setCameraState] = useState<CameraStreamState>({
     active: false,
@@ -531,8 +532,11 @@ export function StudioSection({
           path: "/live/v1/streams",
           body: buildRequestBody(),
           demoMode,
-          customToken: customToken || undefined,
-          customHost: customHost || undefined,
+          customToken: isAdmin && customToken ? customToken : undefined,
+          customHost:
+            isAdmin && customHost && customHost !== DEFAULT_VIDU_HOST
+              ? customHost
+              : undefined,
         }),
       });
       const json = (await res.json()) as ProxyResult;
@@ -575,7 +579,7 @@ export function StudioSection({
                   return;
                 }
 
-                // Release browser preview lock before AliRTC opens the device camera
+                // Release browser preview lock cleanly before AliRTC opens the device camera
                 setReleaseCameraTrigger((prev) => prev + 1);
                 setTimeout(() => {
                   if (!parsedSession.rtc) return;
@@ -610,7 +614,7 @@ export function StudioSection({
                       appendWsLog(`RTC error: ${msg}`);
                       setValidationError(msg);
                     });
-                }, 150);
+                }, 450);
               },
               onHangup: (reason) => {
                 void aliRtcHandleRef.current?.disconnect();
@@ -622,7 +626,7 @@ export function StudioSection({
                 setRemoteOutputActive(false);
                 if (reason && reason !== "user_hangup") {
                   setValidationError(
-                    `Live stream ended (${reason}). Verify your camera is enabled and target image is valid, then try again.`
+                    `Live stream ended (${reason}). Vidu's render node closed or timed out—click Start Live Transform to start a fresh session (720p + clear target photo recommended).`
                   );
                 }
               },
