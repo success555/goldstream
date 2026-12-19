@@ -144,11 +144,12 @@ export function verifyBachsWebhookSignature(
 
   if (timestampPart) {
     const tsNum = Number(timestampPart);
-    if (Number.isFinite(tsNum)) {
-      const tsMs = tsNum > 1e12 ? tsNum : tsNum * 1000;
-      if (Math.abs(Date.now() - tsMs) > 5 * 60 * 1000) {
-        return false;
-      }
+    if (!Number.isFinite(tsNum)) {
+      return false;
+    }
+    const tsMs = tsNum > 1e12 ? tsNum : tsNum * 1000;
+    if (Math.abs(Date.now() - tsMs) > 5 * 60 * 1000) {
+      return false;
     }
   }
 

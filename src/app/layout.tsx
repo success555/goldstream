@@ -9,7 +9,7 @@ export const dynamic = "force-dynamic";
 export const metadata: Metadata = {
   title: "Goldstream — Real-Time Camera-to-Image Stream Studio",
   description:
-    "Responsive web and mobile Camera-to-Image real-time stream editing studio powered by Vidu S3-Editing, Clerk, Supabase, and Resend.",
+    "Responsive web and mobile Camera-to-Image real-time stream editing studio powered by Gold stream Ai, Clerk, Supabase, and Resend.",
 };
 
 export const viewport: Viewport = {

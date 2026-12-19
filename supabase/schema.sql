@@ -127,12 +127,15 @@ create index if not exists idx_email_logs_user_id on public.email_logs (user_id)
 -- 7. Automatic updated_at trigger for profiles
 -- ----------------------------------------------------------------------------
 create or replace function public.set_updated_at()
-returns trigger as $$
+returns trigger
+language plpgsql
+set search_path = public
+as $$
 begin
   new.updated_at = now();
   return new;
 end;
-$$ language plpgsql;
+$$;
 
 drop trigger if exists trg_profiles_updated_at on public.profiles;
 create trigger trg_profiles_updated_at
@@ -140,8 +143,9 @@ before update on public.profiles
 for each row execute function public.set_updated_at();
 
 -- ----------------------------------------------------------------------------
--- 8. Row-Level Security (RLS)
--- Note: Server routes using SUPABASE_SERVICE_ROLE_KEY bypass RLS securely.
+-- 8. Row-Level Security (RLS) for ALL Goldstream Tables & Storage
+-- Note: Server routes using SUPABASE_SERVICE_ROLE_KEY use service_role policies;
+--       all direct anon/authenticated writes to billing, roles, logs, or RPCs are blocked.
 -- ----------------------------------------------------------------------------
 alter table public.profiles enable row level security;
 alter table public.subscriptions enable row level security;
@@ -150,34 +154,143 @@ alter table public.stream_sessions enable row level security;
 alter table public.credit_ledger enable row level security;
 alter table public.email_logs enable row level security;
 
--- Read-own policies when using Supabase JWT mapped to clerk_user_id claim
+-- Profiles: users can view only their own profile; server service_role manages all rows
 drop policy if exists "Users can view own profile" on public.profiles;
 create policy "Users can view own profile"
   on public.profiles for select
-  using (auth.jwt() ->> 'sub' = clerk_user_id);
+  to authenticated
+  using ((auth.jwt() ->> 'sub') = clerk_user_id);
 
+drop policy if exists "Service role manages profiles" on public.profiles;
+create policy "Service role manages profiles"
+  on public.profiles for all
+  to service_role
+  using (true)
+  with check (true);
+
+-- Subscriptions: users can view only their own subscriptions
+drop policy if exists "Users can view own subscriptions" on public.subscriptions;
+create policy "Users can view own subscriptions"
+  on public.subscriptions for select
+  to authenticated
+  using (
+    user_id in (select id from public.profiles where clerk_user_id = (auth.jwt() ->> 'sub'))
+  );
+
+drop policy if exists "Service role manages subscriptions" on public.subscriptions;
+create policy "Service role manages subscriptions"
+  on public.subscriptions for all
+  to service_role
+  using (true)
+  with check (true);
+
+-- Uploaded Assets: users can view or delete only their own assets
 drop policy if exists "Users can view own assets" on public.uploaded_assets;
 create policy "Users can view own assets"
   on public.uploaded_assets for select
+  to authenticated
   using (
-    user_id in (select id from public.profiles where clerk_user_id = auth.jwt() ->> 'sub')
+    user_id in (select id from public.profiles where clerk_user_id = (auth.jwt() ->> 'sub'))
   );
 
+drop policy if exists "Users can delete own assets" on public.uploaded_assets;
+create policy "Users can delete own assets"
+  on public.uploaded_assets for delete
+  to authenticated
+  using (
+    user_id in (select id from public.profiles where clerk_user_id = (auth.jwt() ->> 'sub'))
+  );
+
+drop policy if exists "Service role manages assets" on public.uploaded_assets;
+create policy "Service role manages assets"
+  on public.uploaded_assets for all
+  to service_role
+  using (true)
+  with check (true);
+
+-- Stream Sessions: users can view only their own sessions
 drop policy if exists "Users can view own sessions" on public.stream_sessions;
 create policy "Users can view own sessions"
   on public.stream_sessions for select
+  to authenticated
   using (
-    user_id in (select id from public.profiles where clerk_user_id = auth.jwt() ->> 'sub')
+    user_id in (select id from public.profiles where clerk_user_id = (auth.jwt() ->> 'sub'))
   );
 
+drop policy if exists "Service role manages sessions" on public.stream_sessions;
+create policy "Service role manages sessions"
+  on public.stream_sessions for all
+  to service_role
+  using (true)
+  with check (true);
+
+-- Credit Ledger: users can view only their own immutable credit entries
+drop policy if exists "Users can view own credit ledger" on public.credit_ledger;
+create policy "Users can view own credit ledger"
+  on public.credit_ledger for select
+  to authenticated
+  using (
+    user_id in (select id from public.profiles where clerk_user_id = (auth.jwt() ->> 'sub'))
+  );
+
+drop policy if exists "Service role manages credit ledger" on public.credit_ledger;
+create policy "Service role manages credit ledger"
+  on public.credit_ledger for all
+  to service_role
+  using (true)
+  with check (true);
+
+-- Email Logs: users can view only their own email delivery logs
+drop policy if exists "Users can view own email logs" on public.email_logs;
+create policy "Users can view own email logs"
+  on public.email_logs for select
+  to authenticated
+  using (
+    user_id in (select id from public.profiles where clerk_user_id = (auth.jwt() ->> 'sub'))
+  );
+
+drop policy if exists "Service role manages email logs" on public.email_logs;
+create policy "Service role manages email logs"
+  on public.email_logs for all
+  to service_role
+  using (true)
+  with check (true);
+
 -- ----------------------------------------------------------------------------
--- 9. Supabase Storage Buckets
+-- 9. Supabase Storage Buckets & Object RLS Policies
 -- ----------------------------------------------------------------------------
 insert into storage.buckets (id, name, public)
 values
   ('goldstream-subjects', 'goldstream-subjects', false),
   ('goldstream-backgrounds', 'goldstream-backgrounds', false)
 on conflict (id) do nothing;
+
+drop policy if exists "Users can access own Goldstream storage objects" on storage.objects;
+create policy "Users can access own Goldstream storage objects"
+  on storage.objects for select
+  to authenticated
+  using (
+    bucket_id in ('goldstream-subjects', 'goldstream-backgrounds')
+    and (storage.foldername(name))[1] = (auth.jwt() ->> 'sub')
+  );
+
+drop policy if exists "Users can upload own Goldstream storage objects" on storage.objects;
+create policy "Users can upload own Goldstream storage objects"
+  on storage.objects for insert
+  to authenticated
+  with check (
+    bucket_id in ('goldstream-subjects', 'goldstream-backgrounds')
+    and (storage.foldername(name))[1] = (auth.jwt() ->> 'sub')
+  );
+
+drop policy if exists "Users can delete own Goldstream storage objects" on storage.objects;
+create policy "Users can delete own Goldstream storage objects"
+  on storage.objects for delete
+  to authenticated
+  using (
+    bucket_id in ('goldstream-subjects', 'goldstream-backgrounds')
+    and (storage.foldername(name))[1] = (auth.jwt() ->> 'sub')
+  );
 
 
 -- ----------------------------------------------------------------------------
@@ -206,7 +319,15 @@ alter table public.pricing_plans enable row level security;
 drop policy if exists "Anyone can view pricing plans" on public.pricing_plans;
 create policy "Anyone can view pricing plans"
   on public.pricing_plans for select
+  to anon, authenticated
   using (true);
+
+drop policy if exists "Service role manages pricing plans" on public.pricing_plans;
+create policy "Service role manages pricing plans"
+  on public.pricing_plans for all
+  to service_role
+  using (true)
+  with check (true);
 
 insert into public.pricing_plans (id, sort_order, name, price_monthly, credits, popular, tagline, features)
 values
@@ -218,7 +339,7 @@ values
     700,
     false,
     'For creators starting with live camera-to-image transformation.',
-    '["700 credits / month (~11.7 mins live)", "1 credit = 1 second of live Vidu S3-Editing", "Device default camera & mic capture", "Up to 1080p real-time stream output", "Desktop Virtual Camera compatible (OBS)"]'::jsonb
+    '["700 credits / month (~11.7 mins live)", "1 credit = 1 second of live Gold stream Ai", "Device default camera & mic capture", "Up to 1080p real-time stream output", "Desktop Virtual Camera compatible (OBS)"]'::jsonb
   ),
   (
     'premium',
@@ -228,7 +349,7 @@ values
     3500,
     true,
     'Balanced monthly allowance for regular live streams and calls.',
-    '["3,500 credits / month (~58.3 mins live)", "1 credit = 1 second of live Vidu S3-Editing", "Zero-downtime target image & prompt swaps", "Full WebSocket control & API Docs access", "Desktop Virtual Camera compatible (OBS)"]'::jsonb
+    '["3,500 credits / month (~58.3 mins live)", "1 credit = 1 second of live Gold stream Ai", "Zero-downtime target image & prompt swaps", "Full WebSocket control & API Docs access", "Desktop Virtual Camera compatible (OBS)"]'::jsonb
   ),
   (
     'ultimate',
@@ -238,7 +359,7 @@ values
     10000,
     false,
     'High-volume monthly capacity for heavy daily broadcasting.',
-    '["10,000 credits / month (~166.7 mins live)", "1 credit = 1 second of live Vidu S3-Editing", "Live session usage & duration telemetry", "Priority studio configuration & WSS lab", "Desktop Virtual Camera compatible (OBS)"]'::jsonb
+    '["10,000 credits / month (~166.7 mins live)", "1 credit = 1 second of live Gold stream Ai", "Live session usage & duration telemetry", "Priority studio configuration & WSS lab", "Desktop Virtual Camera compatible (OBS)"]'::jsonb
   )
 on conflict (id) do nothing;
 
@@ -251,8 +372,9 @@ grant all privileges on all tables in schema public to postgres, service_role;
 grant all privileges on all sequences in schema public to postgres, service_role;
 grant all privileges on all routines in schema public to postgres, service_role;
 
-grant select on public.pricing_plans to anon, authenticated;
-grant select on public.profiles, public.uploaded_assets, public.stream_sessions to authenticated;
+grant select on public.pricing_plans, public.site_tutorials to anon, authenticated;
+grant select on public.profiles, public.subscriptions, public.uploaded_assets, public.stream_sessions, public.credit_ledger, public.email_logs to authenticated;
+grant delete on public.uploaded_assets to authenticated;
 
 alter default privileges in schema public grant all on tables to postgres, service_role;
 alter default privileges in schema public grant all on sequences to postgres, service_role;
@@ -277,6 +399,7 @@ create or replace function public.apply_credit_adjustment(
 returns integer
 language plpgsql
 security definer
+set search_path = public
 as $$
 declare
   v_new_balance integer;
@@ -303,3 +426,39 @@ begin
   return v_new_balance;
 end;
 $$;
+
+revoke all on function public.apply_credit_adjustment(uuid, integer, text, text, text, integer) from public, anon, authenticated;
+grant execute on function public.apply_credit_adjustment(uuid, integer, text, text, text, integer) to service_role;
+
+
+-- ----------------------------------------------------------------------------
+-- 13. Editable User Tutorial & OBS Setup Guide (Admin Editable)
+-- ----------------------------------------------------------------------------
+create table if not exists public.site_tutorials (
+  id text primary key default 'default',
+  content jsonb not null default '{}'::jsonb,
+  updated_at timestamptz not null default now()
+);
+
+drop trigger if exists trg_site_tutorials_updated_at on public.site_tutorials;
+create trigger trg_site_tutorials_updated_at
+before update on public.site_tutorials
+for each row execute function public.set_updated_at();
+
+alter table public.site_tutorials enable row level security;
+
+drop policy if exists "Anyone can view site tutorials" on public.site_tutorials;
+create policy "Anyone can view site tutorials"
+  on public.site_tutorials for select
+  to anon, authenticated
+  using (true);
+
+drop policy if exists "Service role manages site tutorials" on public.site_tutorials;
+create policy "Service role manages site tutorials"
+  on public.site_tutorials for all
+  to service_role
+  using (true)
+  with check (true);
+
+grant all privileges on table public.site_tutorials to postgres, service_role;
+grant select on table public.site_tutorials to anon, authenticated;

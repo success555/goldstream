@@ -6,6 +6,13 @@ import {
 } from "@/lib/auth";
 import { getSupabaseAdmin, isSupabaseConfigured } from "@/lib/supabase";
 import { getGoldstreamPricingTiers } from "@/lib/pricing";
+import {
+  ALLOWED_PLANS,
+  validateEnum,
+  validateIdentifier,
+  validateIntegerRange,
+  validateSafeText,
+} from "@/lib/validation";
 
 export interface AdminUserItem {
   id: string;
@@ -13,6 +20,7 @@ export interface AdminUserItem {
   email: string;
   fullName: string | null;
   role: "admin" | "user";
+  locked?: boolean;
   activePlan: "none" | "standard" | "premium" | "ultimate";
   creditsBalance: number;
   createdAt: string;
@@ -31,7 +39,10 @@ const PLAN_CREDITS: Record<
 export async function GET(req: NextRequest) {
   const ctx = await getGoldstreamSessionContext(req);
   if (!ctx.signedIn || !ctx.isAdmin) {
-    return NextResponse.json({ error: "Admin access required" }, { status: 403 });
+    return NextResponse.json(
+      { error: "Admin access required" },
+      { status: ctx.signedIn ? 403 : 401 }
+    );
   }
 
   const supabase = getSupabaseAdmin();
@@ -92,6 +103,7 @@ export async function GET(req: NextRequest) {
           email,
           fullName,
           role,
+          locked: Boolean(u.locked),
           activePlan: sbRow
             ? (sbRow.active_plan as AdminUserItem["activePlan"]) || metaPlan
             : metaPlan,
@@ -139,6 +151,7 @@ export async function GET(req: NextRequest) {
 interface PatchUserBody {
   clerkUserId: string;
   role?: "admin" | "user";
+  lockAction?: "lock" | "unlock";
   plan?: "standard" | "premium" | "ultimate";
   addCredits?: number;
   creditAction?: "fund" | "deduct";
@@ -149,7 +162,10 @@ interface PatchUserBody {
 export async function PATCH(req: NextRequest) {
   const ctx = await getGoldstreamSessionContext(req);
   if (!ctx.signedIn || !ctx.isAdmin) {
-    return NextResponse.json({ error: "Admin access required" }, { status: 403 });
+    return NextResponse.json(
+      { error: "Admin access required" },
+      { status: ctx.signedIn ? 403 : 401 }
+    );
   }
 
   let body: PatchUserBody;
@@ -159,49 +175,87 @@ export async function PATCH(req: NextRequest) {
     return NextResponse.json({ error: "Invalid JSON body" }, { status: 400 });
   }
 
-  if (!body.clerkUserId) {
+  if (body.role !== undefined && !["admin", "user"].includes(body.role)) {
     return NextResponse.json(
-      { error: "clerkUserId is required" },
+      { error: "Invalid role. Must be 'admin' or 'user'." },
+      { status: 400 }
+    );
+  }
+  if (body.lockAction !== undefined && !["lock", "unlock"].includes(body.lockAction)) {
+    return NextResponse.json(
+      { error: "Invalid lockAction. Must be 'lock' or 'unlock'." },
       { status: 400 }
     );
   }
 
+  const clerkIdCheck = validateIdentifier(
+    body.clerkUserId,
+    "clerkUserId",
+    /^[a-zA-Z0-9_-]{4,128}$/
+  );
+  if (!clerkIdCheck.ok) {
+    return NextResponse.json({ error: clerkIdCheck.error }, { status: 400 });
+  }
+  body.clerkUserId = clerkIdCheck.value;
+
+  const notesCheck = validateSafeText(body.notes ?? "", "notes", {
+    maxLength: 240,
+  });
+  if (!notesCheck.ok) {
+    return NextResponse.json({ error: notesCheck.error }, { status: 400 });
+  }
+
   // Validate requested credit delta before writing
   let requestedDelta = 0;
-  let ledgerNote = body.notes?.trim() || "Admin credit adjustment";
+  let ledgerNote = notesCheck.value || "Admin credit adjustment";
+
+  if (body.creditAction !== undefined && !["fund", "deduct"].includes(body.creditAction)) {
+    return NextResponse.json(
+      { error: "creditAction must be 'fund' or 'deduct'." },
+      { status: 400 }
+    );
+  }
 
   if (body.creditAction === "fund" || body.creditAction === "deduct") {
-    const amt = Math.trunc(Number(body.amount));
-    if (!Number.isFinite(amt) || amt <= 0) {
-      return NextResponse.json(
-        { error: "Enter a valid credit amount greater than 0." },
-        { status: 400 }
-      );
+    const amtRes = validateIntegerRange(body.amount, "amount", 1, 1_000_000);
+    if (!amtRes.ok) {
+      return NextResponse.json({ error: amtRes.error }, { status: 400 });
     }
+    const amt = amtRes.value;
     requestedDelta = body.creditAction === "fund" ? amt : -amt;
     ledgerNote =
-      body.notes?.trim() ||
+      notesCheck.value ||
       (body.creditAction === "fund"
         ? `Admin funded +${amt} credits`
         : `Admin deducted -${amt} credits`);
-  } else if (
-    typeof body.addCredits === "number" &&
-    Number.isFinite(body.addCredits)
-  ) {
-    requestedDelta = Math.trunc(body.addCredits);
+  } else if (body.addCredits !== undefined) {
+    const deltaRes = validateIntegerRange(
+      body.addCredits,
+      "addCredits",
+      -1_000_000,
+      1_000_000
+    );
+    if (!deltaRes.ok) {
+      return NextResponse.json({ error: deltaRes.error }, { status: 400 });
+    }
+    requestedDelta = deltaRes.value;
     ledgerNote =
-      body.notes?.trim() ||
+      notesCheck.value ||
       (requestedDelta >= 0
         ? `Admin funded +${requestedDelta} credits`
         : `Admin deducted ${requestedDelta} credits`);
   }
 
   let planCreditsToAdd = 0;
-  if (body.plan && ["standard", "premium", "ultimate"].includes(body.plan)) {
+  if (body.plan !== undefined) {
+    const planRes = validateEnum(body.plan, "plan", ALLOWED_PLANS);
+    if (!planRes.ok) {
+      return NextResponse.json({ error: planRes.error }, { status: 400 });
+    }
     const { tiers } = await getGoldstreamPricingTiers();
-    const matchedTier = tiers.find((t) => t.id === body.plan);
-    planCreditsToAdd = matchedTier?.credits ?? PLAN_CREDITS[body.plan].credits;
-    ledgerNote = `Admin assigned ${body.plan} plan (+${planCreditsToAdd} credits)`;
+    const matchedTier = tiers.find((t) => t.id === planRes.value);
+    planCreditsToAdd = matchedTier?.credits ?? PLAN_CREDITS[planRes.value].credits;
+    ledgerNote = `Admin assigned ${planRes.value} plan (+${planCreditsToAdd} credits)`;
   }
 
   // Fetch Clerk user so we can read/sync publicMetadata (role + fallback wallet)
@@ -401,6 +455,11 @@ export async function PATCH(req: NextRequest) {
   }
 
   if (clerk && clerkUser) {
+    if (body.lockAction === "lock") {
+      await clerk.users.lockUser(body.clerkUserId);
+    } else if (body.lockAction === "unlock") {
+      await clerk.users.unlockUser(body.clerkUserId);
+    }
     await clerk.users.updateUserMetadata(body.clerkUserId, {
       publicMetadata: {
         ...clerkPub,

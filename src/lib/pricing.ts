@@ -23,7 +23,7 @@ export const DEFAULT_GOLDSTREAM_TIERS: PricingTier[] = [
     tagline: "For creators starting with live camera-to-image transformation.",
     features: [
       "700 credits / month (~11.7 mins live)",
-      "1 credit = 1 second of live Vidu S3-Editing",
+      "1 credit = 1 second of live Gold stream Ai",
       "Device default camera & mic capture",
       "Up to 1080p real-time stream output",
       "Desktop Virtual Camera compatible (OBS)",
@@ -38,7 +38,7 @@ export const DEFAULT_GOLDSTREAM_TIERS: PricingTier[] = [
     tagline: "Balanced monthly allowance for regular live streams and calls.",
     features: [
       "3,500 credits / month (~58.3 mins live)",
-      "1 credit = 1 second of live Vidu S3-Editing",
+      "1 credit = 1 second of live Gold stream Ai",
       "Zero-downtime target image & prompt swaps",
       "Full WebSocket control & API Docs access",
       "Desktop Virtual Camera compatible (OBS)",
@@ -53,7 +53,7 @@ export const DEFAULT_GOLDSTREAM_TIERS: PricingTier[] = [
     tagline: "High-volume monthly capacity for heavy daily broadcasting.",
     features: [
       "10,000 credits / month (~166.7 mins live)",
-      "1 credit = 1 second of live Vidu S3-Editing",
+      "1 credit = 1 second of live Gold stream Ai",
       "Live session usage & duration telemetry",
       "Priority studio configuration & WSS lab",
       "Desktop Virtual Camera compatible (OBS)",
@@ -71,7 +71,9 @@ function sanitizeTier(raw: Partial<PricingTier>, fallback: PricingTier): Pricing
   const priceNum = Number(raw.priceMonthly);
   const creditsNum = Number(raw.credits);
   const features = Array.isArray(raw.features)
-    ? raw.features.map((f) => String(f).trim()).filter(Boolean)
+    ? raw.features
+        .map((f) => String(f).trim().replace(/Vidu S3-Editing|Vidu S3/gi, "Gold stream Ai"))
+        .filter(Boolean)
     : fallback.features;
 
   return {

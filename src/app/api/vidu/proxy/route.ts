@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getGoldstreamSessionContext, isClerkConfigured } from "@/lib/auth";
+import { getGoldstreamSessionContext } from "@/lib/auth";
 import { getSupabaseAdmin, isSupabaseConfigured } from "@/lib/supabase";
 import {
   generateObsAccessKey,
@@ -7,6 +7,14 @@ import {
   setObsSession,
 } from "@/lib/obs-session-store";
 import { DEFAULT_VIDU_HOST } from "@/lib/vidu-docs";
+import {
+  ALLOWED_MODELS,
+  ALLOWED_RESOLUTIONS,
+  validateEnum,
+  validateImagePayloadSizeAndMime,
+  validateSafeText,
+  validateSafeUrl,
+} from "@/lib/validation";
 
 interface ProxyRequestBody {
   method: "GET" | "POST" | "WSS";
@@ -123,7 +131,7 @@ function buildDemoResponse(
 
 export async function POST(req: NextRequest) {
   const ctx = await getGoldstreamSessionContext(req);
-  if (isClerkConfigured() && (!ctx.signedIn || !ctx.user?.clerkUserId)) {
+  if (!ctx.signedIn || !ctx.user?.clerkUserId) {
     return NextResponse.json(
       { error: "Authentication required to access stream sessions." },
       { status: 401 }
@@ -151,6 +159,56 @@ export async function POST(req: NextRequest) {
       { error: "Path must target a valid Vidu S3-Editing endpoint." },
       { status: 400 }
     );
+  }
+
+  // Validate stream payload fields & block script payloads
+  if (payload.body !== undefined) {
+    if (!payload.body || typeof payload.body !== "object" || Array.isArray(payload.body)) {
+      return NextResponse.json(
+        { error: "body must be a JSON object." },
+        { status: 400 }
+      );
+    }
+    const bodyObj = payload.body;
+    if (bodyObj.model !== undefined) {
+      const mRes = validateEnum(bodyObj.model, "model", ALLOWED_MODELS);
+      if (!mRes.ok) return NextResponse.json({ error: mRes.error }, { status: 400 });
+    }
+    if (bodyObj.resolution !== undefined) {
+      const rRes = validateEnum(bodyObj.resolution, "resolution", ALLOWED_RESOLUTIONS);
+      if (!rRes.ok) return NextResponse.json({ error: rRes.error }, { status: 400 });
+    }
+    if (bodyObj.prompt !== undefined) {
+      const pRes = validateSafeText(bodyObj.prompt, "prompt", { maxLength: 2000 });
+      if (!pRes.ok) return NextResponse.json({ error: pRes.error }, { status: 400 });
+    }
+    if (bodyObj.reference_images !== undefined) {
+      if (!Array.isArray(bodyObj.reference_images) || bodyObj.reference_images.length > 2) {
+        return NextResponse.json(
+          { error: "reference_images must contain at most 2 images." },
+          { status: 400 }
+        );
+      }
+      for (const img of bodyObj.reference_images) {
+        if (typeof img !== "string") {
+          return NextResponse.json(
+            { error: "Each reference_image must be a URL or image data URI." },
+            { status: 400 }
+          );
+        }
+        const trimmedImg = img.trim();
+        if (trimmedImg.startsWith("data:")) {
+          const imgRes = validateImagePayloadSizeAndMime(trimmedImg, "reference_image");
+          if (!imgRes.ok) return NextResponse.json({ error: imgRes.error }, { status: 400 });
+        } else {
+          const urlRes = validateSafeUrl(trimmedImg, "reference_image", {
+            required: true,
+            allowHttp: false,
+          });
+          if (!urlRes.ok) return NextResponse.json({ error: urlRes.error }, { status: 400 });
+        }
+      }
+    }
   }
 
   // Only admins may override token or host

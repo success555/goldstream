@@ -9,12 +9,16 @@ import { LandingPageSection } from "@/components/LandingPageSection";
 import { OverviewSection } from "@/components/OverviewSection";
 import { StudioSection } from "@/components/StudioSection";
 import { PricingSection } from "@/components/PricingSection";
+import { TutorialSection } from "@/components/TutorialSection";
 import { UsersSection } from "@/components/UsersSection";
 import { ApiDocsSection } from "@/components/ApiDocsSection";
 import { WebSocketLabSection } from "@/components/WebSocketLabSection";
 import { SettingsModal } from "@/components/SettingsModal";
 import { ClerkClientSync } from "@/components/ClerkClientSync";
-import { authFetch } from "@/lib/clerk-client-auth";
+import {
+  authFetch,
+  performFullGoldstreamLogout,
+} from "@/lib/clerk-client-auth";
 import type { GoldstreamSessionContext } from "@/lib/auth";
 
 interface GoldstreamAppProps {
@@ -47,10 +51,16 @@ export function GoldstreamApp({
 
   const [activeTab, setActiveTab] = useState<AppTab>(() => {
     if (!initialSignedIn && !isDashboardRoute) {
-      return requestedTab === "pricing" ? "pricing" : "landing";
+      if (requestedTab === "pricing" || requestedTab === "tutorial") {
+        return requestedTab;
+      }
+      return "landing";
     }
     if (!initialAdmin) {
-      return requestedTab === "pricing" ? "pricing" : defaultSignedInTab;
+      if (requestedTab === "pricing" || requestedTab === "tutorial") {
+        return requestedTab;
+      }
+      return defaultSignedInTab;
     }
     if (requestedTab && requestedTab !== "landing") {
       return requestedTab;
@@ -79,6 +89,14 @@ export function GoldstreamApp({
   const [customToken, setCustomToken] = useState("");
   const [customHost, setCustomHost] = useState(initialViduHost);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [tutorialStartEditing, setTutorialStartEditing] = useState(false);
+  const [emailVerificationRequired, setEmailVerificationRequired] = useState(
+    Boolean(initialContext.emailVerificationRequired)
+  );
+  const [accountLocked, setAccountLocked] = useState(
+    Boolean(initialContext.accountLocked)
+  );
+  const [pendingEmail, setPendingEmail] = useState<string | null>(null);
   const [creditBalance, setCreditBalance] = useState<number>(
     Number(
       initialContext.profile?.credits_balance ??
@@ -88,15 +106,25 @@ export function GoldstreamApp({
   );
 
   const handleClerkClientSync = useCallback(
-    (state: { isLoaded: boolean; isSignedIn: boolean; isAdmin: boolean }) => {
+    (state: {
+      isLoaded: boolean;
+      isSignedIn: boolean;
+      isAdmin: boolean;
+      emailVerificationRequired?: boolean;
+      pendingEmail?: string | null;
+    }) => {
       setClientAuthLoaded(state.isLoaded);
       setSignedIn(state.isSignedIn);
       setRealIsAdmin(state.isAdmin);
+      setEmailVerificationRequired(Boolean(state.emailVerificationRequired));
+      if (state.pendingEmail !== undefined) {
+        setPendingEmail(state.pendingEmail);
+      }
 
       if (state.isSignedIn) {
         setActiveTab((prev) => {
           if (prev === "landing") return defaultSignedInTab;
-          if (!state.isAdmin && !["studio", "pricing"].includes(prev)) {
+          if (!state.isAdmin && !["studio", "pricing", "tutorial"].includes(prev)) {
             return "studio";
           }
           return prev;
@@ -111,6 +139,8 @@ export function GoldstreamApp({
       .then((res) => res.json())
       .then((ctx) => {
         setClerkConfigured(Boolean(ctx?.clerkConfigured));
+        setEmailVerificationRequired(Boolean(ctx?.emailVerificationRequired));
+        setAccountLocked(Boolean(ctx?.accountLocked));
         const serverSignedIn = Boolean(ctx?.signedIn);
         setSupabaseConfigured(Boolean(ctx?.supabaseConfigured));
         setResendConfigured(Boolean(ctx?.resendConfigured));
@@ -126,7 +156,12 @@ export function GoldstreamApp({
             setCreditBalance(bal);
           }
           setActiveTab((prev) => {
-            if (requestedTab && requestedTab !== "landing") return requestedTab;
+            if (requestedTab && requestedTab !== "landing") {
+              if (!adminFlag && !["studio", "pricing", "tutorial"].includes(requestedTab)) {
+                return defaultSignedInTab;
+              }
+              return requestedTab;
+            }
             if (prev === "landing") return defaultSignedInTab;
             return prev;
           });
@@ -134,14 +169,16 @@ export function GoldstreamApp({
       })
       .catch(() => {});
 
-    authFetch("/api/dashboard/credits", { cache: "no-store" })
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data) => {
-        if (data && typeof data.creditBalance === "number") {
-          setCreditBalance(data.creditBalance);
-        }
-      })
-      .catch(() => {});
+    if (signedIn) {
+      authFetch("/api/dashboard/credits", { cache: "no-store" })
+        .then((res) => (res.ok ? res.json() : null))
+        .then((data) => {
+          if (data && typeof data.creditBalance === "number") {
+            setCreditBalance(data.creditBalance);
+          }
+        })
+        .catch(() => {});
+    }
 
     authFetch("/api/vidu/status", { cache: "no-store" })
       .then((res) => res.json())
@@ -163,6 +200,9 @@ export function GoldstreamApp({
     setSignedIn(false);
     setRealIsAdmin(false);
     setPreviewAsUser(false);
+    setEmailVerificationRequired(false);
+    setAccountLocked(false);
+    setPendingEmail(null);
     setCreditBalance(0);
     setCustomToken("");
     setSettingsOpen(false);
@@ -204,7 +244,53 @@ export function GoldstreamApp({
       />
 
       <main className="mx-auto max-w-7xl px-4 pt-6 sm:px-6 lg:px-8">
-        {isDashboardRoute && !signedIn && clerkConfigured && !clientAuthLoaded ? (
+        {accountLocked ? (
+          <div className="mx-auto my-12 max-w-md rounded-2xl border border-rose-500/35 bg-[#111216] p-6 text-center shadow-2xl">
+            <h1 className="text-lg font-bold text-white">
+              Account Temporarily Locked
+            </h1>
+            <p className="mt-2 text-xs leading-relaxed text-zinc-300">
+              Too many failed sign-in or authentication attempts were detected. Wait until the lockout window expires or contact an administrator to unlock your account.
+            </p>
+            <div className="mt-5 flex justify-center">
+              <button
+                type="button"
+                onClick={() => void performFullGoldstreamLogout()}
+                className="inline-flex min-h-[42px] items-center justify-center rounded-xl border border-white/15 bg-zinc-900 px-5 py-2 text-xs font-semibold text-white hover:bg-zinc-800"
+              >
+                Sign Out
+              </button>
+            </div>
+          </div>
+        ) : emailVerificationRequired ? (
+          <div className="mx-auto my-12 max-w-md rounded-2xl border border-amber-500/35 bg-[#111216] p-6 text-center shadow-2xl">
+            <h1 className="text-lg font-bold text-white">
+              Verify Your Email Address
+            </h1>
+            <p className="mt-2 text-xs leading-relaxed text-zinc-300">
+              Email verification is required before opening Goldstream Dashboard.
+              {pendingEmail
+                ? ` Please check ${pendingEmail} for your verification code or link.`
+                : " Please check your inbox for your verification code or link."}
+            </p>
+            <div className="mt-5 flex flex-col gap-2.5 sm:flex-row sm:justify-center">
+              <button
+                type="button"
+                onClick={() => window.location.reload()}
+                className="inline-flex min-h-[42px] items-center justify-center rounded-xl bg-amber-500 px-5 py-2 text-xs font-semibold text-zinc-950 hover:brightness-105"
+              >
+                I&apos;ve Verified &mdash; Refresh
+              </button>
+              <button
+                type="button"
+                onClick={() => void performFullGoldstreamLogout()}
+                className="inline-flex min-h-[42px] items-center justify-center rounded-xl border border-white/15 bg-zinc-900 px-5 py-2 text-xs font-semibold text-white hover:bg-zinc-800"
+              >
+                Sign Out
+              </button>
+            </div>
+          </div>
+        ) : isDashboardRoute && !signedIn && clerkConfigured && !clientAuthLoaded ? (
           <div className="mx-auto my-12 flex max-w-md flex-col items-center justify-center rounded-2xl border border-white/10 bg-[#111216] p-10 text-center">
             <Loader2 className="h-6 w-6 animate-spin text-amber-400" />
             <p className="mt-3 text-sm font-semibold text-white">
@@ -246,8 +332,17 @@ export function GoldstreamApp({
               isAdmin={false}
               signedIn={false}
             />
+          ) : activeTab === "tutorial" ? (
+            <TutorialSection
+              isAdmin={false}
+              signedIn={false}
+              onOpenStudio={() => setActiveTab("landing")}
+            />
           ) : (
-            <LandingPageSection onViewPricing={() => setActiveTab("pricing")} />
+            <LandingPageSection
+              onViewPricing={() => setActiveTab("pricing")}
+              onOpenTutorial={() => setActiveTab("tutorial")}
+            />
           )
         ) : (
           <>
@@ -255,13 +350,25 @@ export function GoldstreamApp({
               <OverviewSection onNavigate={setActiveTab} />
             )}
             {(activeTab === "studio" ||
-              (!effectiveAdmin && activeTab !== "pricing")) && (
+              (!effectiveAdmin &&
+                activeTab !== "pricing" &&
+                activeTab !== "tutorial")) && (
               <StudioSection
                 demoMode={demoMode}
                 isAdmin={effectiveAdmin}
                 customToken={customToken}
                 customHost={customHost}
                 onCreditsChange={setCreditBalance}
+                onOpenTutorial={() => setActiveTab("tutorial")}
+              />
+            )}
+            {activeTab === "tutorial" && (
+              <TutorialSection
+                isAdmin={effectiveAdmin}
+                signedIn={signedIn}
+                startEditing={tutorialStartEditing}
+                onConsumeStartEditing={() => setTutorialStartEditing(false)}
+                onOpenStudio={() => setActiveTab("studio")}
               />
             )}
             {activeTab === "pricing" && (
@@ -277,6 +384,10 @@ export function GoldstreamApp({
                 onPreviewUserView={() => {
                   setPreviewAsUser(true);
                   setActiveTab("studio");
+                }}
+                onEditTutorial={() => {
+                  setTutorialStartEditing(true);
+                  setActiveTab("tutorial");
                 }}
                 onCreditsUpdated={() => {
                   authFetch("/api/dashboard/credits", { cache: "no-store" })

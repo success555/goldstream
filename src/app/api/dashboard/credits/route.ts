@@ -6,6 +6,13 @@ import {
 import { getSupabaseAdmin, isSupabaseConfigured } from "@/lib/supabase";
 import { getObsSession } from "@/lib/obs-session-store";
 import { DEFAULT_VIDU_HOST } from "@/lib/vidu-docs";
+import {
+  ALLOWED_MODELS,
+  ALLOWED_OUTPUT_MODES,
+  ALLOWED_RESOLUTIONS,
+  validateEnum,
+  validateIntegerRange,
+} from "@/lib/validation";
 
 export const dynamic = "force-dynamic";
 
@@ -67,6 +74,9 @@ async function fetchViduAuthoritativeDurationSec(
 
 export async function GET(req: NextRequest) {
   const ctx = await getGoldstreamSessionContext(req);
+  if (!ctx.signedIn || !ctx.user?.clerkUserId) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
   const fb = ctx.fallbackBilling;
   const base: DashboardCreditsSummary = {
     signedIn: ctx.signedIn,
@@ -209,7 +219,44 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
 
-  const clientSec = Math.max(0, Math.round(Number(body.durationSeconds || 0)));
+  const secCheck = validateIntegerRange(
+    body.durationSeconds ?? 0,
+    "durationSeconds",
+    0,
+    86400
+  );
+  if (!secCheck.ok) {
+    return NextResponse.json({ error: secCheck.error }, { status: 400 });
+  }
+
+  const modelCheck = validateEnum(
+    body.model ?? "vidu-s3",
+    "model",
+    ALLOWED_MODELS
+  );
+  if (!modelCheck.ok) {
+    return NextResponse.json({ error: modelCheck.error }, { status: 400 });
+  }
+
+  const outputModeCheck = validateEnum(
+    body.outputMode ?? "subject_and_bg",
+    "outputMode",
+    ALLOWED_OUTPUT_MODES
+  );
+  if (!outputModeCheck.ok) {
+    return NextResponse.json({ error: outputModeCheck.error }, { status: 400 });
+  }
+
+  const resCheck = validateEnum(
+    body.resolution ?? "1080p",
+    "resolution",
+    ALLOWED_RESOLUTIONS
+  );
+  if (!resCheck.ok) {
+    return NextResponse.json({ error: resCheck.error }, { status: 400 });
+  }
+
+  const clientSec = secCheck.value;
   const authoritativeSec = await fetchViduAuthoritativeDurationSec(liveId);
   const durationSec = Math.max(clientSec, authoritativeSec ?? 0);
   if (durationSec <= 0) {
@@ -272,9 +319,9 @@ export async function POST(req: NextRequest) {
           {
             user_id: ctx.profile.id,
             vidu_live_id: liveId,
-            model: body.model || "vidu-s3",
-            output_mode: body.outputMode || "subject_and_bg",
-            resolution: body.resolution || "1080p",
+            model: modelCheck.value,
+            output_mode: outputModeCheck.value,
+            resolution: resCheck.value,
             status: "ended",
             duration_seconds: durationSec,
             credits_used: creditsUsed,

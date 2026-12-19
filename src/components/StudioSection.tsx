@@ -53,6 +53,7 @@ interface StudioSectionProps {
   customToken: string;
   customHost: string;
   onCreditsChange?: (balance: number) => void;
+  onOpenTutorial?: () => void;
 }
 
 interface ProxyResult {
@@ -101,6 +102,7 @@ export function StudioSection({
   customToken,
   customHost,
   onCreditsChange,
+  onOpenTutorial,
 }: StudioSectionProps) {
   const [mobilePane, setMobilePane] = useState<"configure" | "preview">("configure");
 
@@ -1199,6 +1201,15 @@ export function StudioSection({
                   <p className="mt-1.5 text-[11px] text-zinc-400">
                     Start a session to generate a borderless OBS Browser Source URL you can paste into OBS on any PC.
                   </p>
+                )}
+                {onOpenTutorial && (
+                  <button
+                    type="button"
+                    onClick={onOpenTutorial}
+                    className="mt-2 inline-flex items-center gap-1 text-[11px] font-semibold text-amber-300 hover:text-amber-200"
+                  >
+                    Step-by-step Tutorial &amp; OBS Setup Guide &rarr;
+                  </button>
                 )}
               </div>
 

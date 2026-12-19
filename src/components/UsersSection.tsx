@@ -16,12 +16,15 @@ import {
   Search,
   Copy,
   Check,
+  BookOpen,
+  Pencil,
 } from "lucide-react";
 import type { AdminUserItem } from "@/app/api/admin/users/route";
 import { authFetch } from "@/lib/clerk-client-auth";
 
 interface UsersSectionProps {
   onPreviewUserView: () => void;
+  onEditTutorial?: () => void;
   onCreditsUpdated?: () => void;
   authReady?: boolean;
 }
@@ -44,11 +47,30 @@ create table if not exists public.pricing_plans (
   bachs_product_id text,
   updated_at timestamptz not null default now()
 );
+alter table public.pricing_plans enable row level security;
+drop policy if exists "Anyone can view pricing plans" on public.pricing_plans;
+create policy "Anyone can view pricing plans" on public.pricing_plans for select to anon, authenticated using (true);
+drop policy if exists "Service role manages pricing plans" on public.pricing_plans;
+create policy "Service role manages pricing plans" on public.pricing_plans for all to service_role using (true) with check (true);
 grant all privileges on table public.pricing_plans to postgres, service_role;
-grant select on table public.pricing_plans to anon, authenticated;`;
+grant select on table public.pricing_plans to anon, authenticated;
+
+create table if not exists public.site_tutorials (
+  id text primary key default 'default',
+  content jsonb not null default '{}'::jsonb,
+  updated_at timestamptz not null default now()
+);
+alter table public.site_tutorials enable row level security;
+drop policy if exists "Anyone can view site tutorials" on public.site_tutorials;
+create policy "Anyone can view site tutorials" on public.site_tutorials for select to anon, authenticated using (true);
+drop policy if exists "Service role manages site tutorials" on public.site_tutorials;
+create policy "Service role manages site tutorials" on public.site_tutorials for all to service_role using (true) with check (true);
+grant all privileges on table public.site_tutorials to postgres, service_role;
+grant select on table public.site_tutorials to anon, authenticated;`;
 
 export function UsersSection({
   onPreviewUserView,
+  onEditTutorial,
   onCreditsUpdated,
   authReady = true,
 }: UsersSectionProps) {
@@ -193,6 +215,18 @@ export function UsersSection({
         </div>
 
         <div className="flex flex-wrap gap-2">
+          {onEditTutorial && (
+            <button
+              type="button"
+              onClick={onEditTutorial}
+              className="inline-flex min-h-[40px] items-center gap-2 rounded-xl border border-white/15 bg-zinc-900 px-3.5 py-2 text-xs font-semibold text-white transition hover:border-amber-500/40 hover:bg-zinc-800"
+            >
+              <BookOpen className="h-4 w-4 text-amber-400" />
+              <Pencil className="h-3.5 w-3.5 text-amber-300" />
+              Edit Tutorial &amp; OBS Guide
+            </button>
+          )}
+
           <button
             type="button"
             onClick={onPreviewUserView}

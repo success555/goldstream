@@ -19,6 +19,7 @@ import { GOLDSTREAM_TIERS } from "@/components/PricingSection";
 
 interface LandingPageSectionProps {
   onViewPricing: () => void;
+  onOpenTutorial?: () => void;
 }
 
 const WORKFLOW_STEPS = [
@@ -48,7 +49,7 @@ const WORKFLOW_STEPS = [
 const HIGHLIGHTS = [
   {
     icon: Wand2,
-    title: "Real-Time Vidu S3 Engine",
+    title: "Real-Time Gold stream Ai Engine",
     description:
       "Cloud-powered frame-by-frame translation preserves your live pose, head movement, and expressions.",
   },
@@ -66,7 +67,10 @@ const HIGHLIGHTS = [
   },
 ];
 
-export function LandingPageSection({ onViewPricing }: LandingPageSectionProps) {
+export function LandingPageSection({
+  onViewPricing,
+  onOpenTutorial,
+}: LandingPageSectionProps) {
   const [tiers, setTiers] = useState(GOLDSTREAM_TIERS);
 
   useEffect(() => {
@@ -125,6 +129,17 @@ export function LandingPageSection({ onViewPricing }: LandingPageSectionProps) {
                 <LogIn className="h-4 w-4 text-amber-400" />
                 Sign In to Dashboard
               </Link>
+
+              {onOpenTutorial && (
+                <button
+                  type="button"
+                  onClick={onOpenTutorial}
+                  className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-xl border border-amber-500/35 bg-amber-500/10 px-5 py-3 text-sm font-semibold text-amber-200 transition hover:bg-amber-500/20"
+                >
+                  <Tv className="h-4 w-4 text-amber-400" />
+                  How to Connect to OBS
+                </button>
+              )}
             </div>
           </div>
 
@@ -171,7 +186,7 @@ export function LandingPageSection({ onViewPricing }: LandingPageSectionProps) {
                     </p>
                   </div>
                 </div>
-                <span className="font-mono text-[10px] text-amber-300">VIDU S3</span>
+                <span className="font-mono text-[10px] text-amber-300">Gold stream Ai</span>
               </div>
 
               <div className="flex items-center justify-between rounded-xl border border-amber-500/30 bg-amber-500/10 p-3.5">

@@ -7,6 +7,12 @@ import {
 } from "@clerk/nextjs/server";
 import { syncProfileToSupabase, type ProfileRecord } from "@/lib/supabase";
 import { sendGoldstreamEmail } from "@/lib/resend";
+import {
+  clearFailedAuthAttempts,
+  getClientIp,
+  isAuthLocked,
+  recordFailedAuthAttempt,
+} from "@/lib/rate-limit";
 
 export function isClerkConfigured(): boolean {
   const pk = process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY?.trim() || "";
@@ -42,6 +48,9 @@ export interface FallbackBillingSnapshot {
 export interface GoldstreamSessionContext {
   clerkConfigured: boolean;
   signedIn: boolean;
+  emailVerified?: boolean;
+  emailVerificationRequired?: boolean;
+  accountLocked?: boolean;
   isAdmin: boolean;
   user: {
     clerkUserId: string;
@@ -60,6 +69,7 @@ export async function getGoldstreamSessionContext(
     return {
       clerkConfigured: false,
       signedIn: false,
+      emailVerified: false,
       isAdmin: false,
       user: null,
       profile: null,
@@ -93,17 +103,34 @@ export async function getGoldstreamSessionContext(
     const match = authHeader?.match(/^Bearer\s+(.+)$/i);
     const bearerToken = match?.[1]?.trim();
     if (bearerToken) {
+      const lockKey = `bearer:${req ? getClientIp(req) : "local"}`;
+      const lockState = isAuthLocked(lockKey);
+      if (lockState.locked) {
+        return {
+          clerkConfigured: true,
+          signedIn: false,
+          emailVerified: false,
+          accountLocked: true,
+          isAdmin: false,
+          user: null,
+          profile: null,
+        };
+      }
       try {
         const verified = await verifyToken(bearerToken, {
           secretKey: process.env.CLERK_SECRET_KEY?.trim() || "",
           clockSkewInMs: 60_000,
         });
         if (verified?.sub) {
+          clearFailedAuthAttempts(lockKey);
           userId = verified.sub;
           sessionClaims = verified as unknown as Record<string, unknown>;
+        } else {
+          recordFailedAuthAttempt(lockKey);
         }
       } catch {
-        // Invalid or expired token
+        // Invalid or expired token: count failed auth attempts toward lockout
+        recordFailedAuthAttempt(lockKey);
       }
     }
   }
@@ -112,6 +139,7 @@ export async function getGoldstreamSessionContext(
     return {
       clerkConfigured: true,
       signedIn: false,
+      emailVerified: false,
       isAdmin: false,
       user: null,
       profile: null,
@@ -151,12 +179,26 @@ export async function getGoldstreamSessionContext(
     }
   }
 
+  if (user?.locked) {
+    return {
+      clerkConfigured: true,
+      signedIn: false,
+      emailVerified: false,
+      accountLocked: true,
+      isAdmin: false,
+      user: null,
+      profile: null,
+    };
+  }
+
+  let emailVerified = sessionClaims?.email_verified === true;
+
   if (user) {
-    primaryEmail =
-      user.emailAddresses?.find((e) => e.id === user.primaryEmailAddressId)
-        ?.emailAddress ||
-      user.emailAddresses?.[0]?.emailAddress ||
-      "";
+    const primaryEmailObj =
+      user.emailAddresses?.find((e) => e.id === user.primaryEmailAddressId) ??
+      user.emailAddresses?.[0];
+    primaryEmail = primaryEmailObj?.emailAddress || "";
+    emailVerified = primaryEmailObj?.verification?.status === "verified";
     fullName =
       [user.firstName, user.lastName].filter(Boolean).join(" ") ||
       user.username ||
@@ -186,6 +228,18 @@ export async function getGoldstreamSessionContext(
       ),
       previousStreamAt:
         typeof pub.previousStreamAt === "string" ? pub.previousStreamAt : null,
+    };
+  }
+
+  if (!emailVerified) {
+    return {
+      clerkConfigured: true,
+      signedIn: false,
+      emailVerified: false,
+      emailVerificationRequired: true,
+      isAdmin: false,
+      user: null,
+      profile: null,
     };
   }
 
@@ -219,6 +273,8 @@ export async function getGoldstreamSessionContext(
   return {
     clerkConfigured: true,
     signedIn: true,
+    emailVerified: true,
+    emailVerificationRequired: false,
     isAdmin,
     user: {
       clerkUserId: userId,

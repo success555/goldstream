@@ -9,8 +9,10 @@ export const dynamic = "force-dynamic";
 
 export default async function DashboardPage() {
   const ctx = await getGoldstreamSessionContext();
-  const hasViduKey = Boolean(process.env.VIDU_API_KEY?.trim());
-  const viduHost = process.env.VIDU_API_HOST?.trim() || DEFAULT_VIDU_HOST;
+  const hasViduKey = ctx.signedIn && Boolean(process.env.VIDU_API_KEY?.trim());
+  const viduHost = ctx.isAdmin
+    ? process.env.VIDU_API_HOST?.trim() || DEFAULT_VIDU_HOST
+    : DEFAULT_VIDU_HOST;
 
   return (
     <Suspense
@@ -24,8 +26,8 @@ export default async function DashboardPage() {
         initialContext={ctx}
         initialViduHasKey={hasViduKey}
         initialViduHost={viduHost}
-        initialSupabaseConfigured={isSupabaseConfigured()}
-        initialResendConfigured={isResendConfigured()}
+        initialSupabaseConfigured={ctx.signedIn && isSupabaseConfigured()}
+        initialResendConfigured={ctx.signedIn && isResendConfigured()}
         defaultSignedInTab="studio"
         isDashboardRoute
       />

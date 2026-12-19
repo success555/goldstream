@@ -16,6 +16,8 @@ interface ClerkClientSyncProps {
     isLoaded: boolean;
     isSignedIn: boolean;
     isAdmin: boolean;
+    emailVerificationRequired?: boolean;
+    pendingEmail?: string | null;
   }) => void;
   onLoggedOut?: () => void;
 }
@@ -59,11 +61,23 @@ export function ClerkClientSync({ onSync, onLoggedOut }: ClerkClientSyncProps) {
     }
     wasSignedInRef.current = nowSignedIn;
 
+    const primaryEmailObj =
+      user?.emailAddresses?.find((e) => e.id === user.primaryEmailAddressId) ??
+      user?.emailAddresses?.[0];
+    const isEmailVerified =
+      primaryEmailObj?.verification?.status === "verified";
+    const emailVerificationRequired = Boolean(
+      nowSignedIn && user && !isEmailVerified
+    );
+    const verifiedSignedIn = Boolean(nowSignedIn && isEmailVerified);
+
     const role = (user?.publicMetadata as { role?: string } | undefined)?.role;
     onSync({
       isLoaded: true,
-      isSignedIn: nowSignedIn,
-      isAdmin: Boolean(nowSignedIn && role === "admin"),
+      isSignedIn: verifiedSignedIn,
+      isAdmin: Boolean(verifiedSignedIn && role === "admin"),
+      emailVerificationRequired,
+      pendingEmail: primaryEmailObj?.emailAddress ?? null,
     });
   }, [isLoaded, isSignedIn, user, onSync, onLoggedOut]);
 
@@ -73,12 +87,18 @@ export function ClerkClientSync({ onSync, onLoggedOut }: ClerkClientSyncProps) {
 export function ClerkSignedInRedirect({ to = "/dashboard" }: { to?: string }) {
   const router = useRouter();
   const { isLoaded, isSignedIn } = useAuth();
+  const { user } = useUser();
 
   useEffect(() => {
-    if (isLoaded && isSignedIn) {
+    const primaryEmailObj =
+      user?.emailAddresses?.find((e) => e.id === user.primaryEmailAddressId) ??
+      user?.emailAddresses?.[0];
+    const isEmailVerified =
+      primaryEmailObj?.verification?.status === "verified";
+    if (isLoaded && isSignedIn && isEmailVerified) {
       router.replace(to);
     }
-  }, [isLoaded, isSignedIn, router, to]);
+  }, [isLoaded, isSignedIn, user, router, to]);
 
   return null;
 }

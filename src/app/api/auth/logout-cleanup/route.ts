@@ -10,6 +10,7 @@ import {
   getObsSession,
   updateObsSession,
 } from "@/lib/obs-session-store";
+import { validateIdentifier } from "@/lib/validation";
 
 export const dynamic = "force-dynamic";
 
@@ -20,7 +21,7 @@ interface LogoutCleanupBody {
 
 export async function POST(req: NextRequest) {
   const ctx = await getGoldstreamSessionContext(req);
-  if (isClerkConfigured() && (!ctx.signedIn || !ctx.user?.clerkUserId)) {
+  if (!ctx.signedIn || !ctx.user?.clerkUserId) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
@@ -38,10 +39,17 @@ export async function POST(req: NextRequest) {
     }
   }
 
-  if (Array.isArray(body.liveIds)) {
+  if (body.liveIds !== undefined) {
+    if (!Array.isArray(body.liveIds) || body.liveIds.length > 50) {
+      return NextResponse.json(
+        { error: "liveIds must be an array of at most 50 identifiers." },
+        { status: 400 }
+      );
+    }
     for (const rawId of body.liveIds) {
-      const liveId = typeof rawId === "string" ? rawId.trim() : "";
-      if (!liveId) continue;
+      const idCheck = validateIdentifier(rawId, "liveId");
+      if (!idCheck.ok) continue;
+      const liveId = idCheck.value;
       const existing = getObsSession(liveId);
       if (!existing) continue;
       const canStop =

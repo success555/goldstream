@@ -11,8 +11,8 @@ export async function GET(req: NextRequest) {
   return NextResponse.json(
     {
       ...ctx,
-      supabaseConfigured: isSupabaseConfigured(),
-      resendConfigured: isResendConfigured(),
+      supabaseConfigured: ctx.signedIn ? isSupabaseConfigured() : false,
+      resendConfigured: ctx.signedIn ? isResendConfigured() : false,
     },
     {
       headers: {

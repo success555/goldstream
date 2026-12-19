@@ -19,6 +19,7 @@ import {
   Eye,
   Home,
   Coins,
+  Tv,
 } from "lucide-react";
 import { performFullGoldstreamLogout } from "@/lib/clerk-client-auth";
 
@@ -27,6 +28,7 @@ export type AppTab =
   | "overview"
   | "studio"
   | "pricing"
+  | "tutorial"
   | "users"
   | "docs"
   | "websocket";
@@ -68,12 +70,14 @@ export function Navbar({
   }[] = !signedIn
     ? [
         { id: "landing", label: "Home", shortLabel: "Home", icon: Home },
+        { id: "tutorial", label: "Tutorial & OBS", shortLabel: "OBS Guide", icon: Tv },
         { id: "pricing", label: "Pricing", shortLabel: "Pricing", icon: CreditCard },
       ]
     : isAdmin
     ? [
         { id: "overview", label: "Overview", shortLabel: "Home", icon: Layers },
         { id: "studio", label: "Dashboard", shortLabel: "Dashboard", icon: Sparkles },
+        { id: "tutorial", label: "Tutorial & OBS", shortLabel: "OBS Guide", icon: Tv },
         { id: "pricing", label: "Pricing", shortLabel: "Pricing", icon: CreditCard },
         { id: "users", label: "Users", shortLabel: "Users", icon: Users },
         { id: "docs", label: "API Docs", shortLabel: "Docs", icon: BookOpen },
@@ -81,6 +85,7 @@ export function Navbar({
       ]
     : [
         { id: "studio", label: "Dashboard", shortLabel: "Dashboard", icon: Sparkles },
+        { id: "tutorial", label: "Tutorial & OBS", shortLabel: "OBS Guide", icon: Tv },
         { id: "pricing", label: "Pricing", shortLabel: "Pricing", icon: CreditCard },
       ];
 
@@ -245,8 +250,10 @@ export function Navbar({
         className="pb-safe fixed inset-x-0 bottom-0 z-40 border-t border-white/10 bg-[#09090b]/95 backdrop-blur-xl md:hidden"
       >
         <div
-          className={`grid gap-1 px-1 py-1.5 ${
-            visibleItems.length <= 2 ? "grid-cols-2" : "grid-cols-6"
+          className={`gap-1 px-1 py-1.5 ${
+            visibleItems.length <= 3
+              ? "grid grid-cols-3"
+              : "flex overflow-x-auto"
           }`}
         >
           {visibleItems.map((item) => {
@@ -257,7 +264,7 @@ export function Navbar({
                 key={item.id}
                 type="button"
                 onClick={() => onSelectTab(item.id)}
-                className={`flex min-h-[48px] flex-col items-center justify-center gap-1 rounded-xl px-1 py-1.5 text-[10px] font-medium transition ${
+                className={`flex min-h-[48px] shrink-0 flex-col items-center justify-center gap-1 rounded-xl px-2.5 py-1.5 text-[10px] font-medium transition ${
                   isActive
                     ? "bg-amber-500/15 text-amber-300"
                     : "text-zinc-400 hover:text-zinc-200"

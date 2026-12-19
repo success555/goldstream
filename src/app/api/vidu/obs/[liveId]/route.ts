@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getGoldstreamSessionContext, isClerkConfigured } from "@/lib/auth";
+import { getGoldstreamSessionContext } from "@/lib/auth";
 import {
   generateObsAccessKey,
   getObsSession,
@@ -9,12 +9,40 @@ import {
   verifyObsAccessKey,
   type ObsSessionState,
 } from "@/lib/obs-session-store";
+import {
+  ALLOWED_MODELS,
+  ALLOWED_OUTPUT_MODES,
+  ALLOWED_RESOLUTIONS,
+  validateEnum,
+  validateIdentifier,
+  validateSafeText,
+} from "@/lib/validation";
+import {
+  clearFailedAuthAttempts,
+  getClientIp,
+  isAuthLocked,
+  recordFailedAuthAttempt,
+} from "@/lib/rate-limit";
 
 export async function GET(
   req: NextRequest,
   context: { params: Promise<{ liveId: string }> }
 ) {
-  const { liveId } = await context.params;
+  const { liveId: rawLiveId } = await context.params;
+  const liveIdCheck = validateIdentifier(rawLiveId, "liveId");
+  if (!liveIdCheck.ok) {
+    return NextResponse.json({ error: liveIdCheck.error }, { status: 400 });
+  }
+  const liveId = liveIdCheck.value;
+  const obsLockKey = `obs:${liveId}:${getClientIp(req)}`;
+  const lockState = isAuthLocked(obsLockKey);
+  if (lockState.locked) {
+    return NextResponse.json(
+      { error: "Too many failed OBS key attempts. Locked for 1 hour." },
+      { status: 429, headers: { "Retry-After": String(lockState.retryAfterSec) } }
+    );
+  }
+
   const session = getObsSession(liveId);
   if (!session) {
     return NextResponse.json(
@@ -26,7 +54,9 @@ export async function GET(
   const providedKey = req.nextUrl.searchParams.get("key");
   const keyOk = verifyObsAccessKey(session, providedKey);
 
-  if (!keyOk) {
+  if (keyOk) {
+    clearFailedAuthAttempts(obsLockKey);
+  } else {
     const ctx = await getGoldstreamSessionContext(req);
     const ownerOk =
       ctx.signedIn &&
@@ -34,6 +64,15 @@ export async function GET(
         (Boolean(session.ownerClerkUserId) &&
           session.ownerClerkUserId === ctx.user?.clerkUserId));
     if (!ownerOk) {
+      if (providedKey) {
+        const fail = recordFailedAuthAttempt(obsLockKey);
+        if (fail.locked) {
+          return NextResponse.json(
+            { error: "OBS access temporarily locked after 10 failed attempts." },
+            { status: 429, headers: { "Retry-After": String(fail.retryAfterSec) } }
+          );
+        }
+      }
       return NextResponse.json(
         { error: "Unauthorized OBS stream access" },
         { status: 403 }
@@ -50,7 +89,13 @@ export async function PUT(
   req: NextRequest,
   context: { params: Promise<{ liveId: string }> }
 ) {
-  const { liveId } = await context.params;
+  const { liveId: rawLiveId } = await context.params;
+  const liveIdCheck = validateIdentifier(rawLiveId, "liveId");
+  if (!liveIdCheck.ok) {
+    return NextResponse.json({ error: liveIdCheck.error }, { status: 400 });
+  }
+  const liveId = liveIdCheck.value;
+
   let body: Partial<ObsSessionState> & { obsKey?: string };
   try {
     body = (await req.json()) as Partial<ObsSessionState> & { obsKey?: string };
@@ -61,6 +106,35 @@ export async function PUT(
     );
   }
 
+  if (body.model !== undefined) {
+    const mRes = validateEnum(body.model, "model", ALLOWED_MODELS);
+    if (!mRes.ok) return NextResponse.json({ error: mRes.error }, { status: 400 });
+  }
+  if (body.outputMode !== undefined) {
+    const oRes = validateEnum(body.outputMode, "outputMode", ALLOWED_OUTPUT_MODES);
+    if (!oRes.ok) return NextResponse.json({ error: oRes.error }, { status: 400 });
+  }
+  if (body.resolution !== undefined) {
+    const rRes = validateEnum(body.resolution, "resolution", ALLOWED_RESOLUTIONS);
+    if (!rRes.ok) return NextResponse.json({ error: rRes.error }, { status: 400 });
+  }
+  if (body.renderUid !== undefined) {
+    const uidRes = validateSafeText(body.renderUid, "renderUid", { maxLength: 64 });
+    if (!uidRes.ok) return NextResponse.json({ error: uidRes.error }, { status: 400 });
+  }
+  if (typeof body.obsOfferSdp === "string") {
+    const sdpRes = validateSafeText(body.obsOfferSdp, "obsOfferSdp", { maxLength: 32768 });
+    if (!sdpRes.ok || !sdpRes.value.startsWith("v=0")) {
+      return NextResponse.json({ error: "Invalid obsOfferSdp payload." }, { status: 400 });
+    }
+  }
+  if (typeof body.obsAnswerSdp === "string") {
+    const sdpRes = validateSafeText(body.obsAnswerSdp, "obsAnswerSdp", { maxLength: 32768 });
+    if (!sdpRes.ok || !sdpRes.value.startsWith("v=0")) {
+      return NextResponse.json({ error: "Invalid obsAnswerSdp payload." }, { status: 400 });
+    }
+  }
+
   const existing = getObsSession(liveId);
   const providedKey =
     req.nextUrl.searchParams.get("key") || body.obsKey || null;
@@ -68,14 +142,13 @@ export async function PUT(
 
   const ctx = await getGoldstreamSessionContext(req);
   const isOwnerOrAdmin =
-    (!isClerkConfigured() && ctx.signedIn) ||
-    (ctx.signedIn &&
-      (ctx.isAdmin ||
-        !existing?.ownerClerkUserId ||
-        existing.ownerClerkUserId === ctx.user?.clerkUserId));
+    ctx.signedIn &&
+    (ctx.isAdmin ||
+      (Boolean(existing?.ownerClerkUserId) &&
+        existing?.ownerClerkUserId === ctx.user?.clerkUserId));
 
   if (!existing) {
-    if (!ctx.signedIn && isClerkConfigured()) {
+    if (!ctx.signedIn || !ctx.user?.clerkUserId) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
     const created = setObsSession({
