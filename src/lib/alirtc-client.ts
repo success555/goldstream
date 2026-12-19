@@ -18,6 +18,19 @@ export interface AliRtcCredentials {
 interface AliRtcEngineInstance {
   on: (event: string, cb: (...args: unknown[]) => void) => void;
   setChannelProfile?: (profile: string) => Promise<void> | void;
+  setCameraCapturerConfiguration?: (config: {
+    width?: number;
+    height?: number;
+    frameRate?: number;
+    maxSendFrameRate?: number;
+    bitrate?: number;
+  }) => Promise<void> | void;
+  setCameraCapturerContentHint?: (
+    hint: "motion" | "detail" | "text"
+  ) => Promise<void> | void;
+  setPlayoutVolume?: (volume: number) => void;
+  setRemoteAudioVolume?: (uid: string, volume: number) => void;
+  getAudioTrack?: (uid?: string) => MediaStreamTrack | null | undefined;
   setDefaultPublishLocalAudioStream?: (enable: boolean) => Promise<void> | void;
   setDefaultPublishLocalVideoStream?: (enable: boolean) => Promise<void> | void;
   setDefaultSubscribeAllRemoteAudioStreams?: (
@@ -152,6 +165,7 @@ export async function connectAliRtcEditingStream(params: {
   onJoined: () => void;
   onRemoteVideoActive: (uid: string) => void;
   onRemoteVideoEnded: (uid: string) => void;
+  onRemoteAudioTrack?: (track: MediaStreamTrack) => void;
   onDisconnected: (reason: string) => void;
 }): Promise<AliRtcSessionHandle> {
   params.onLog("Loading AliRTC Web SDK...");
@@ -193,20 +207,44 @@ export async function connectAliRtcEditingStream(params: {
     }
   });
 
+  const isTargetRenderUid = (uid: string): boolean => {
+    const targetRenderUid = (params.renderUid || params.rtc.render_uid || "").trim();
+    if (targetRenderUid && uid !== targetRenderUid) {
+      return false;
+    }
+    if (!targetRenderUid && params.rtc.user_id && uid === params.rtc.user_id) {
+      return false;
+    }
+    return true;
+  };
+
+  const forwardRemoteAudioTrack = (uid: string) => {
+    try {
+      engine.setPlayoutVolume?.(100);
+      engine.setRemoteAudioVolume?.(uid, 100);
+      const track = engine.getAudioTrack?.(uid);
+      if (track && params.onRemoteAudioTrack) {
+        params.onRemoteAudioTrack(track);
+      }
+    } catch {
+      // Non-fatal if browser blocks audio volume adjustment before interaction
+    }
+  };
+
+  engine.on("audioSubscribeStateChanged", (userId, _oldState, newState) => {
+    const uid = String(userId);
+    if (Number(newState) !== 3 || !isTargetRenderUid(uid)) return;
+    params.onLog(`Subscribed to Vidu output audio stream (${uid})`);
+    forwardRemoteAudioTrack(uid);
+  });
+
   engine.on("videoSubscribeStateChanged", (userId, _oldState, newState) => {
     const uid = String(userId);
     const stateNum = Number(newState);
-    if (stateNum !== 3) return;
-
-    const targetRenderUid = (params.renderUid || params.rtc.render_uid || "").trim();
-    if (targetRenderUid && uid !== targetRenderUid) {
-      return;
-    }
-    if (!targetRenderUid && params.rtc.user_id && uid === params.rtc.user_id) {
-      return;
-    }
+    if (stateNum !== 3 || !isTargetRenderUid(uid)) return;
 
     params.onLog(`Subscribed to Vidu transformed video stream (${uid})`);
+    forwardRemoteAudioTrack(uid);
     if (params.remoteVideoEl) {
       void Promise.resolve(
         engine.setRemoteViewConfig?.(params.remoteVideoEl, uid, 1)
@@ -239,6 +277,19 @@ export async function connectAliRtcEditingStream(params: {
   params.onLog("AliRTC channel joined.");
   params.onJoined();
 
+  try {
+    await engine.setCameraCapturerConfiguration?.({
+      width: 1280,
+      height: 720,
+      frameRate: 30,
+      maxSendFrameRate: 30,
+      bitrate: 2000,
+    });
+    await engine.setCameraCapturerContentHint?.("motion");
+  } catch {
+    // Non-fatal if browser webcam falls back to default capture constraints
+  }
+
   if (params.localVideoEl) {
     await engine.setLocalViewConfig?.(params.localVideoEl, 1);
   }
@@ -249,7 +300,7 @@ export async function connectAliRtcEditingStream(params: {
     await engine.startPreview?.(1);
   }
   await engine.publishLocalVideoStream?.(true);
-  params.onLog("Publishing default camera video to Vidu S3-Editing...");
+  params.onLog("Publishing 720p30 default camera video to Vidu S3-Editing...");
 
   if (params.publishAudio !== false) {
     try {

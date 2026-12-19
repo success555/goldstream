@@ -70,11 +70,11 @@ interface ProxyResult {
 
 const DEFAULT_PROMPTS: Record<OutputMode, string> = {
   subject_and_bg:
-    "Transform the person on camera into the person in <Image1> and composite them in front of the strictly static, completely fixed, motionless background from <Image2>. Strictly track and mirror the speaker's exact live lip movements, mouth opening and closing, jaw motion, teeth visibility, speech articulation, facial expressions, head poses, and hand gestures frame-for-frame in real time, overriding any static smile in <Image1>. Lock the background from <Image2> completely still with zero pan, zoom, shake, or animation.",
+    "Completely replace the person on camera with the exact person in <Image1> (1:1 identical face, facial features, skin tone, hair, and outfit) and completely replace the background with the completely static, motionless background in <Image2>, strictly mirroring the camera speaker's real-time lip sync, mouth talking movements, facial expressions, head poses, and hand gestures while keeping <Image2> completely locked and stationary.",
   subject_only:
-    "Transform the person on camera into the person in <Image1>, strictly tracking and mirroring the speaker's exact live lip movements, mouth opening and closing, jaw motion, teeth visibility, speech articulation, facial expressions, head poses, and hand gestures frame-for-frame in real time, overriding any static mouth pose in <Image1>.",
+    "Completely replace the person on camera with the exact person in <Image1> (1:1 identical face, facial features, skin tone, hair, and outfit), strictly mirroring the camera speaker's real-time lip sync, mouth talking movements, facial expressions, head poses, and hand gestures.",
   background_only:
-    "Keep the exact person on camera in the foreground with natural lip, mouth, jaw, and facial speech movements preserved frame-for-frame, and replace only the background behind them with the strictly static, completely fixed, motionless image <Image1>. Lock the background <Image1> completely still with zero pan, zoom, shake, or background animation.",
+    "Keep the exact person on camera in the foreground with their exact real-time talking lip sync, mouth movements, and facial expressions preserved, and completely replace only the background behind them with the completely static, motionless background in <Image1> locked with zero motion.",
 };
 
 const STATIC_BG_CONSTRAINT =
@@ -149,6 +149,7 @@ export function StudioSection({
   } | null>(null);
   const aliRtcHandleRef = useRef<AliRtcSessionHandle | null>(null);
   const obsPeerRef = useRef<RTCPeerConnection | null>(null);
+  const remoteAudioTrackRef = useRef<MediaStreamTrack | null>(null);
 
   const [validationError, setValidationError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
@@ -243,16 +244,26 @@ export function StudioSection({
           })
         | null;
       if (!videoEl) return null;
+      let baseStream: MediaStream | null = null;
       if (videoEl.srcObject instanceof MediaStream) {
-        return videoEl.srcObject;
+        baseStream = videoEl.srcObject;
+      } else if (typeof videoEl.captureStream === "function") {
+        baseStream = videoEl.captureStream();
+      } else if (typeof videoEl.mozCaptureStream === "function") {
+        baseStream = videoEl.mozCaptureStream();
       }
-      if (typeof videoEl.captureStream === "function") {
-        return videoEl.captureStream();
+      if (!baseStream) return null;
+
+      // Ensure OBS Browser Source receives live audio alongside video
+      if (baseStream.getAudioTracks().length === 0) {
+        const candidateAudio =
+          remoteAudioTrackRef.current ||
+          (cameraState.micEnabled ? cameraState.stream?.getAudioTracks()[0] : undefined);
+        if (candidateAudio && candidateAudio.readyState === "live") {
+          return new MediaStream([...baseStream.getVideoTracks(), candidateAudio]);
+        }
       }
-      if (typeof videoEl.mozCaptureStream === "function") {
-        return videoEl.mozCaptureStream();
-      }
-      return null;
+      return baseStream;
     };
 
     const pollObsSignals = async () => {
@@ -473,7 +484,7 @@ export function StudioSection({
       model: "vidu-s3",
       prompt: effectivePrompt,
       images: activeImages,
-      enhance: false,
+      enhance: true,
       managed_rtc: { provider: "artc" },
       resolution: resolution === "540p" ? "720p" : resolution,
     };
@@ -514,6 +525,7 @@ export function StudioSection({
     if (outputVideoRef.current) {
       outputVideoRef.current.srcObject = null;
     }
+    remoteAudioTrackRef.current = null;
     setWsAcked(false);
     setRtcJoined(false);
     setRemoteOutputActive(false);
@@ -596,6 +608,10 @@ export function StudioSection({
                     },
                     onRemoteVideoEnded: () => {
                       setRemoteOutputActive(false);
+                      remoteAudioTrackRef.current = null;
+                    },
+                    onRemoteAudioTrack: (track) => {
+                      remoteAudioTrackRef.current = track;
                     },
                     onDisconnected: (reason) => {
                       appendWsLog(`RTC disconnected: ${reason}`);
@@ -699,6 +715,7 @@ export function StudioSection({
     if (outputVideoRef.current) {
       outputVideoRef.current.srcObject = null;
     }
+    remoteAudioTrackRef.current = null;
     if (editingSession) {
       unregisterActiveLiveId(editingSession.liveId);
       void syncObsDisplayState(editingSession.liveId, false, editingSession);

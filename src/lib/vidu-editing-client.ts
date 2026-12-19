@@ -285,7 +285,7 @@ export function connectViduEditingSocket(
               editing: {
                 prompt,
                 images,
-                enhance: false,
+                enhance: true,
               },
             },
           })
