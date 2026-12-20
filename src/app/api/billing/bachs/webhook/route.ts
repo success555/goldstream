@@ -3,6 +3,7 @@ import { getGoldstreamClerkClient } from "@/lib/auth";
 import { getSupabaseAdmin } from "@/lib/supabase";
 import { getBachsConfig, verifyBachsWebhookSignature } from "@/lib/bachs";
 import { getGoldstreamPricingTiers, type PlanId } from "@/lib/pricing";
+import { isResendConfigured, sendGoldstreamEmail } from "@/lib/resend";
 
 export const dynamic = "force-dynamic";
 
@@ -165,6 +166,15 @@ export async function POST(req: NextRequest) {
           : processedRefs,
       },
     });
+
+    const primaryEmail = clerkUser.emailAddresses?.[0]?.emailAddress;
+    if (isResendConfigured() && primaryEmail) {
+      void sendGoldstreamEmail({
+        to: primaryEmail,
+        template: "plan_activated",
+        meta: { plan: tier.name, credits: creditsToAdd },
+      });
+    }
   } catch {
     // Non-fatal
   }

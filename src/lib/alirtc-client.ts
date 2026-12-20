@@ -153,6 +153,7 @@ function buildJoinAuthParam(rtc: AliRtcCredentials): unknown {
 
 export interface AliRtcSessionHandle {
   disconnect: () => Promise<void>;
+  setOutputMuted: (muted: boolean) => void;
 }
 
 export async function connectAliRtcEditingStream(params: {
@@ -207,6 +208,9 @@ export async function connectAliRtcEditingStream(params: {
     }
   });
 
+  let activeRemoteUid: string | null = null;
+  let outputMuted = false;
+
   const isTargetRenderUid = (uid: string): boolean => {
     const targetRenderUid = (params.renderUid || params.rtc.render_uid || "").trim();
     if (targetRenderUid && uid !== targetRenderUid) {
@@ -218,10 +222,25 @@ export async function connectAliRtcEditingStream(params: {
     return true;
   };
 
-  const forwardRemoteAudioTrack = (uid: string) => {
+  const applyPlayoutMute = (muted: boolean) => {
+    outputMuted = muted;
+    const vol = muted ? 0 : 100;
     try {
-      engine.setPlayoutVolume?.(100);
-      engine.setRemoteAudioVolume?.(uid, 100);
+      engine.setPlayoutVolume?.(vol);
+      if (activeRemoteUid) {
+        engine.setRemoteAudioVolume?.(activeRemoteUid, vol);
+      }
+    } catch {
+      // Non-fatal
+    }
+  };
+
+  const forwardRemoteAudioTrack = (uid: string) => {
+    activeRemoteUid = uid;
+    try {
+      const vol = outputMuted ? 0 : 100;
+      engine.setPlayoutVolume?.(vol);
+      engine.setRemoteAudioVolume?.(uid, vol);
       const track = engine.getAudioTrack?.(uid);
       if (track && params.onRemoteAudioTrack) {
         params.onRemoteAudioTrack(track);
@@ -316,6 +335,9 @@ export async function connectAliRtcEditingStream(params: {
   }
 
   return {
+    setOutputMuted: (muted: boolean) => {
+      applyPlayoutMute(muted);
+    },
     disconnect: async () => {
       if (disposed) return;
       disposed = true;

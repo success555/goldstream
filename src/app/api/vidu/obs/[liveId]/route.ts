@@ -2,10 +2,10 @@ import { NextRequest, NextResponse } from "next/server";
 import { getGoldstreamSessionContext } from "@/lib/auth";
 import {
   generateObsAccessKey,
-  getObsSession,
-  setObsSession,
+  getObsSessionShared,
+  setObsSessionShared,
   toPublicObsSession,
-  updateObsSession,
+  updateObsSessionShared,
   verifyObsAccessKey,
   type ObsSessionState,
 } from "@/lib/obs-session-store";
@@ -43,7 +43,7 @@ export async function GET(
     );
   }
 
-  const session = getObsSession(liveId);
+  const session = await getObsSessionShared(liveId);
   if (!session) {
     return NextResponse.json(
       { error: "OBS stream session not found", liveId },
@@ -135,7 +135,7 @@ export async function PUT(
     }
   }
 
-  const existing = getObsSession(liveId);
+  const existing = await getObsSessionShared(liveId);
   const providedKey =
     req.nextUrl.searchParams.get("key") || body.obsKey || null;
   const keyOk = existing ? verifyObsAccessKey(existing, providedKey) : false;
@@ -151,7 +151,7 @@ export async function PUT(
     if (!ctx.signedIn || !ctx.user?.clerkUserId) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
-    const created = setObsSession({
+    const created = await setObsSessionShared({
       liveId,
       active: body.active ?? true,
       demoMode: body.demoMode ?? true,
@@ -174,7 +174,7 @@ export async function PUT(
 
   if (isOwnerOrAdmin) {
     // Strip sensitive fields even if caller sends them
-    const updated = updateObsSession(liveId, {
+    const updated = await updateObsSessionShared(liveId, {
       active: body.active,
       demoMode: body.demoMode,
       model: body.model,
@@ -201,7 +201,7 @@ export async function PUT(
     if (typeof body.obsAnswerSdp === "string") {
       viewerPatch.obsAnswerSdp = body.obsAnswerSdp;
     }
-    const updated = updateObsSession(liveId, viewerPatch);
+    const updated = await updateObsSessionShared(liveId, viewerPatch);
     return NextResponse.json(updated ? toPublicObsSession(updated) : {});
   }
 

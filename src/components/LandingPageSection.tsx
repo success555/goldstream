@@ -143,21 +143,33 @@ export function LandingPageSection({
             </div>
           </div>
 
-          {/* Visual Preview Mockup Card */}
-          <div className="rounded-2xl border border-white/10 bg-zinc-950/90 p-5 lg:col-span-5">
-            <div className="mb-4 flex items-center justify-between border-b border-white/10 pb-3">
+          {/* Visual Demo Video + Pipeline Card */}
+          <div className="space-y-4 rounded-2xl border border-white/10 bg-zinc-950/90 p-5 lg:col-span-5">
+            <div className="flex items-center justify-between border-b border-white/10 pb-3">
               <span className="text-xs font-semibold uppercase tracking-wider text-amber-400">
-                Live Studio Pipeline
+                Live Studio Showcase
               </span>
               <span className="rounded-full bg-emerald-500/15 px-2.5 py-0.5 font-mono text-[10px] font-semibold text-emerald-300">
                 WEB &bull; MOBILE &bull; OBS
               </span>
             </div>
 
-            <div className="space-y-3">
-              <div className="flex items-center justify-between rounded-xl border border-white/10 bg-zinc-900/70 p-3.5">
+            <div className="overflow-hidden rounded-xl border border-amber-500/30 bg-black">
+              <video
+                src="/ads/goldstream-ai-ad-16x9.mp4"
+                autoPlay
+                loop
+                muted
+                playsInline
+                controls
+                className="aspect-video w-full object-cover"
+              />
+            </div>
+
+            <div className="space-y-2.5">
+              <div className="flex items-center justify-between rounded-xl border border-white/10 bg-zinc-900/70 p-3">
                 <div className="flex items-center gap-3">
-                  <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-amber-500/15 text-amber-400">
+                  <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-amber-500/15 text-amber-400">
                     <Video className="h-4 w-4" />
                   </div>
                   <div>
@@ -172,9 +184,9 @@ export function LandingPageSection({
                 <span className="font-mono text-[10px] text-emerald-300">INPUT</span>
               </div>
 
-              <div className="flex items-center justify-between rounded-xl border border-white/10 bg-zinc-900/70 p-3.5">
+              <div className="flex items-center justify-between rounded-xl border border-white/10 bg-zinc-900/70 p-3">
                 <div className="flex items-center gap-3">
-                  <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-amber-500/15 text-amber-400">
+                  <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-amber-500/15 text-amber-400">
                     <ImagePlus className="h-4 w-4" />
                   </div>
                   <div>
@@ -182,16 +194,16 @@ export function LandingPageSection({
                       2. Uploaded Subject + Background
                     </p>
                     <p className="text-[11px] text-zinc-400">
-                      Swap targets or backgrounds live
+                      Real-time lip sync &amp; locked static BG
                     </p>
                   </div>
                 </div>
                 <span className="font-mono text-[10px] text-amber-300">Gold stream Ai</span>
               </div>
 
-              <div className="flex items-center justify-between rounded-xl border border-amber-500/30 bg-amber-500/10 p-3.5">
+              <div className="flex items-center justify-between rounded-xl border border-amber-500/30 bg-amber-500/10 p-3">
                 <div className="flex items-center gap-3">
-                  <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-amber-500 text-zinc-950">
+                  <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-amber-500 text-zinc-950">
                     <Tv className="h-4 w-4" />
                   </div>
                   <div>

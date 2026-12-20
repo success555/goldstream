@@ -19,6 +19,10 @@ import {
   Coins,
   History,
   CalendarClock,
+  Bookmark,
+  Trash2,
+  Volume2,
+  VolumeX,
 } from "lucide-react";
 import type { DashboardCreditsSummary } from "@/app/api/dashboard/credits/route";
 import {
@@ -48,6 +52,17 @@ import {
 } from "@/lib/clerk-client-auth";
 
 type OutputMode = "subject_and_bg" | "subject_only" | "background_only";
+
+interface SavedStudioPreset {
+  id: string;
+  label: string;
+  outputMode: OutputMode;
+  targetImage: UploadedImageValue | null;
+  backgroundImage: UploadedImageValue | null;
+  savedAt: string;
+}
+
+const PRESETS_STORAGE_KEY = "goldstream:studio-presets:v1";
 
 interface StudioSectionProps {
   demoMode: boolean;
@@ -169,6 +184,9 @@ export function StudioSection({
   const [maxSessionSeconds, setMaxSessionSeconds] = useState<number | null>(
     null
   );
+  const [outputAudioMuted, setOutputAudioMuted] = useState(false);
+  const [likenessConsent, setLikenessConsent] = useState(false);
+  const [savedPresets, setSavedPresets] = useState<SavedStudioPreset[]>([]);
   const sessionStartedAtRef = useRef<number | null>(null);
   const maxSessionSecondsRef = useRef<number | null>(null);
   const sessionFinalizedRef = useRef(false);
@@ -190,9 +208,70 @@ export function StudioSection({
   useEffect(() => {
     if (typeof window !== "undefined") {
       setOriginUrl(window.location.origin);
+      try {
+        const raw = window.localStorage.getItem(PRESETS_STORAGE_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw) as SavedStudioPreset[];
+          if (Array.isArray(parsed)) setSavedPresets(parsed.slice(0, 6));
+        }
+        if (window.localStorage.getItem("goldstream:likeness-consent") === "1") {
+          setLikenessConsent(true);
+        }
+      } catch {
+        // Ignore storage read failures
+      }
     }
     void loadCreditsSummary();
   }, []);
+
+  const persistPresets = (next: SavedStudioPreset[]) => {
+    setSavedPresets(next);
+    try {
+      window.localStorage.setItem(PRESETS_STORAGE_KEY, JSON.stringify(next));
+    } catch {
+      // Ignore quota exceeded on large base64 images
+    }
+  };
+
+  const handleSaveCurrentPreset = () => {
+    if (!targetImage && !backgroundImage) {
+      setValidationError(
+        "Upload a Target Image or Background Image before saving a preset."
+      );
+      return;
+    }
+    const labelBase =
+      targetImage?.fileName?.replace(/\.[^.]+$/, "") ||
+      backgroundImage?.fileName?.replace(/\.[^.]+$/, "") ||
+      "Preset";
+    const nextPreset: SavedStudioPreset = {
+      id: `preset_${Date.now()}`,
+      label: labelBase.slice(0, 28),
+      outputMode,
+      targetImage,
+      backgroundImage,
+      savedAt: new Date().toISOString(),
+    };
+    persistPresets([nextPreset, ...savedPresets].slice(0, 6));
+    setValidationError(null);
+  };
+
+  const handleApplyPreset = (preset: SavedStudioPreset) => {
+    handleOutputModeChange(preset.outputMode);
+    setTargetImage(preset.targetImage);
+    setBackgroundImage(preset.backgroundImage);
+    setValidationError(null);
+  };
+
+  const handleDeletePreset = (presetId: string) => {
+    persistPresets(savedPresets.filter((p) => p.id !== presetId));
+  };
+
+  const handleToggleOutputAudio = () => {
+    const next = !outputAudioMuted;
+    setOutputAudioMuted(next);
+    aliRtcHandleRef.current?.setOutputMuted(next);
+  };
 
   useEffect(() => {
     if (sourceStageVideoRef.current && !rtcJoined) {
@@ -517,6 +596,12 @@ export function StudioSection({
         );
         return;
       }
+      if (!likenessConsent) {
+        setValidationError(
+          "Please confirm likeness authorization and content guidelines before going live."
+        );
+        return;
+      }
     }
 
     if (socketHandleRef.current) {
@@ -595,8 +680,14 @@ export function StudioSection({
             demoMode,
             {
               onLog: appendWsLog,
-              onAckSuccess: () => {
+              onAckSuccess: (isReconnect) => {
                 setWsAcked(true);
+                if (isReconnect && aliRtcHandleRef.current) {
+                  appendWsLog(
+                    "Control link restored cleanly—continuing active video stream."
+                  );
+                  return;
+                }
                 if (demoMode) {
                   if (outputVideoRef.current && cameraState.stream) {
                     outputVideoRef.current.srcObject = cameraState.stream;
@@ -642,6 +733,7 @@ export function StudioSection({
                     },
                   })
                     .then((handle) => {
+                      handle.setOutputMuted(outputAudioMuted);
                       aliRtcHandleRef.current = handle;
                     })
                     .catch((rtcErr) => {
@@ -1141,6 +1233,79 @@ export function StudioSection({
             </>
           )}
 
+          {/* Quick Saved Presets */}
+          <div className="rounded-xl border border-white/10 bg-zinc-950/70 p-3">
+            <div className="flex items-center justify-between gap-2">
+              <span className="flex items-center gap-1.5 text-[11px] font-semibold text-zinc-300">
+                <Bookmark className="h-3.5 w-3.5 text-amber-400" />
+                Saved Presets ({savedPresets.length}/6)
+              </span>
+              <button
+                type="button"
+                onClick={handleSaveCurrentPreset}
+                className="rounded-lg border border-amber-500/35 bg-amber-500/10 px-2.5 py-1 text-[11px] font-semibold text-amber-300 transition hover:bg-amber-500/20"
+              >
+                + Save Current
+              </button>
+            </div>
+            {savedPresets.length > 0 ? (
+              <div className="mt-2.5 flex flex-wrap gap-2">
+                {savedPresets.map((preset) => (
+                  <div
+                    key={preset.id}
+                    className="inline-flex items-center overflow-hidden rounded-lg border border-white/10 bg-zinc-900 text-[11px]"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => handleApplyPreset(preset)}
+                      className="px-2.5 py-1 font-medium text-zinc-200 transition hover:bg-white/5 hover:text-amber-300"
+                    >
+                      {preset.label}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleDeletePreset(preset.id)}
+                      title="Remove preset"
+                      className="border-l border-white/10 px-1.5 py-1 text-zinc-500 transition hover:text-rose-300"
+                    >
+                      <Trash2 className="h-3 w-3" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <p className="mt-1.5 text-[11px] text-zinc-500">
+                Save your character &amp; background combo for 1-click reuse.
+              </p>
+            )}
+          </div>
+
+          {!demoMode && (
+            <label className="flex cursor-pointer items-start gap-2.5 rounded-xl border border-white/10 bg-zinc-950/60 p-3 text-[11px] text-zinc-300">
+              <input
+                type="checkbox"
+                checked={likenessConsent}
+                onChange={(e) => {
+                  const checked = e.target.checked;
+                  setLikenessConsent(checked);
+                  try {
+                    window.localStorage.setItem(
+                      "goldstream:likeness-consent",
+                      checked ? "1" : "0"
+                    );
+                  } catch {
+                    // Ignore storage write errors
+                  }
+                }}
+                className="mt-0.5 h-3.5 w-3.5 accent-amber-500"
+              />
+              <span>
+                I confirm I am authorized to use the uploaded image/likeness and
+                agree to follow content safety guidelines.
+              </span>
+            </label>
+          )}
+
           {validationError && (
             <div className="flex items-start gap-2 rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-300">
               <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
@@ -1292,26 +1457,52 @@ export function StudioSection({
                       <Wand2 className="h-3.5 w-3.5" />
                       Output: Live Transformed Video
                     </span>
-                    <span className="font-mono text-[10px] text-emerald-300">
-                      {remoteOutputActive
-                        ? demoMode
-                          ? "DEMO VIDEO"
-                          : "LIVE VIDEO"
-                        : rtcJoined
-                        ? "RENDERING..."
-                        : wsAcked
-                        ? "JOINING RTC..."
-                        : sessionActive
-                        ? "INIT..."
-                        : "STANDBY"}
-                    </span>
+                    <div className="flex items-center gap-2">
+                      {!demoMode && (
+                        <button
+                          type="button"
+                          onClick={handleToggleOutputAudio}
+                          title={
+                            outputAudioMuted
+                              ? "Unmute local speaker monitor"
+                              : "Mute local speaker monitor (prevents speaker echo)"
+                          }
+                          className="inline-flex items-center gap-1 rounded border border-white/10 bg-white/5 px-1.5 py-0.5 font-mono text-[10px] text-zinc-300 transition hover:border-amber-500/40 hover:text-amber-300"
+                        >
+                          {outputAudioMuted ? (
+                            <>
+                              <VolumeX className="h-3 w-3 text-rose-300" />
+                              Muted
+                            </>
+                          ) : (
+                            <>
+                              <Volume2 className="h-3 w-3 text-emerald-300" />
+                              Audio
+                            </>
+                          )}
+                        </button>
+                      )}
+                      <span className="font-mono text-[10px] text-emerald-300">
+                        {remoteOutputActive
+                          ? demoMode
+                            ? "DEMO VIDEO"
+                            : "LIVE VIDEO"
+                          : rtcJoined
+                          ? "RENDERING..."
+                          : wsAcked
+                          ? "JOINING RTC..."
+                          : sessionActive
+                          ? "INIT..."
+                          : "STANDBY"}
+                      </span>
+                    </div>
                   </div>
                   <div className="relative flex aspect-video flex-col items-center justify-center overflow-hidden bg-black text-center">
                     <video
                       ref={outputVideoRef}
                       autoPlay
                       playsInline
-                      muted={demoMode}
+                      muted={demoMode || outputAudioMuted}
                       className={`h-full w-full object-cover ${
                         remoteOutputActive ? "block" : "hidden"
                       }`}

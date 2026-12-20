@@ -3,8 +3,8 @@ import { getGoldstreamSessionContext } from "@/lib/auth";
 import { getSupabaseAdmin, isSupabaseConfigured } from "@/lib/supabase";
 import {
   generateObsAccessKey,
-  getObsSession,
-  setObsSession,
+  getObsSessionShared,
+  setObsSessionShared,
 } from "@/lib/obs-session-store";
 import { DEFAULT_VIDU_HOST } from "@/lib/vidu-docs";
 import { safePublicErrorMessage } from "@/lib/log-redaction";
@@ -244,7 +244,7 @@ export async function POST(req: NextRequest) {
       const live = demoData.live as { id?: string } | undefined;
       if (live?.id) {
         obsAccessKey = generateObsAccessKey();
-        setObsSession({
+        await setObsSessionShared({
           liveId: String(live.id),
           active: true,
           demoMode: true,
@@ -353,7 +353,7 @@ export async function POST(req: NextRequest) {
         live?.id !== undefined && live?.id !== null ? String(live.id) : "";
 
       if (liveId) {
-        const existingObs = getObsSession(liveId);
+        const existingObs = await getObsSessionShared(liveId);
         obsAccessKey = existingObs?.obsAccessKey ?? generateObsAccessKey();
         const rtcObj = (dataObj.rtc || dataObj.managed_rtc) as
           | { render_uid?: string }
@@ -363,20 +363,7 @@ export async function POST(req: NextRequest) {
             ? dataObj.render_uid
             : rtcObj?.render_uid;
 
-        setObsSession({
-          liveId,
-          active: true,
-          demoMode: false,
-          model: String(payload.body?.model ?? "vidu-s3"),
-          outputMode: "subject_and_bg",
-          resolution: String(payload.body?.resolution ?? "1080p"),
-          renderUid,
-          ownerClerkUserId: ctx.user?.clerkUserId,
-          obsAccessKey,
-          updatedAt: new Date().toISOString(),
-        });
-
-        // Register authoritative stream session record when Supabase is available
+        // Register authoritative stream session record before persisting OBS state
         if (isSupabaseConfigured() && ctx.profile) {
           const supabase = getSupabaseAdmin();
           if (supabase) {
@@ -387,7 +374,7 @@ export async function POST(req: NextRequest) {
                   user_id: ctx.profile.id,
                   vidu_live_id: liveId,
                   model: String(payload.body?.model ?? "vidu-s3"),
-                  resolution: String(payload.body?.resolution ?? "1080p"),
+                  resolution: String(payload.body?.resolution ?? "720p"),
                   status: "waiting",
                   started_at: new Date().toISOString(),
                 },
@@ -396,6 +383,19 @@ export async function POST(req: NextRequest) {
               .then(() => {});
           }
         }
+
+        await setObsSessionShared({
+          liveId,
+          active: true,
+          demoMode: false,
+          model: String(payload.body?.model ?? "vidu-s3"),
+          outputMode: "subject_and_bg",
+          resolution: String(payload.body?.resolution ?? "720p"),
+          renderUid,
+          ownerClerkUserId: ctx.user?.clerkUserId,
+          obsAccessKey,
+          updatedAt: new Date().toISOString(),
+        });
       }
     }
 

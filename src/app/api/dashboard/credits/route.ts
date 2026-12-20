@@ -4,7 +4,8 @@ import {
   getGoldstreamSessionContext,
 } from "@/lib/auth";
 import { getSupabaseAdmin, isSupabaseConfigured } from "@/lib/supabase";
-import { getObsSession } from "@/lib/obs-session-store";
+import { getObsSessionShared } from "@/lib/obs-session-store";
+import { isResendConfigured, sendGoldstreamEmail } from "@/lib/resend";
 import { DEFAULT_VIDU_HOST } from "@/lib/vidu-docs";
 import {
   ALLOWED_MODELS,
@@ -29,9 +30,16 @@ export interface DashboardCreditsSummary {
   previousStreamAt: string | null;
 }
 
-async function fetchViduAuthoritativeDurationSec(
+interface ViduAuthoritativeTelemetry {
+  durationSec: number | null;
+  viduCreditsCost: number | null;
+  closeReason: string | null;
+  traceId: string | null;
+}
+
+async function fetchViduAuthoritativeTelemetry(
   liveId: string
-): Promise<number | null> {
+): Promise<ViduAuthoritativeTelemetry | null> {
   const apiKey = process.env.VIDU_API_KEY?.trim();
   if (!apiKey || liveId.startsWith("live_edit_")) return null;
   if (!/^[a-zA-Z0-9_-]{4,64}$/.test(liveId)) return null;
@@ -46,6 +54,9 @@ async function fetchViduAuthoritativeDurationSec(
     const data = (await res.json()) as {
       live?: {
         billed_seconds?: number;
+        credits_cost?: number;
+        close_reason?: string;
+        trace_id?: string;
         start_time?: string | number;
         end_time?: string | number;
       };
@@ -53,20 +64,34 @@ async function fetchViduAuthoritativeDurationSec(
     const live = data?.live;
     if (!live) return null;
 
+    let durationSec: number | null = null;
     if (
       typeof live.billed_seconds === "number" &&
       Number.isFinite(live.billed_seconds) &&
       live.billed_seconds > 0
     ) {
-      return Math.round(live.billed_seconds);
+      durationSec = Math.round(live.billed_seconds);
+    } else {
+      const start = Number(live.start_time || 0);
+      const end = Number(live.end_time || 0);
+      if (start > 0 && end >= start) {
+        durationSec = Math.round(end - start);
+      }
     }
 
-    const start = Number(live.start_time || 0);
-    const end = Number(live.end_time || 0);
-    if (start > 0 && end >= start) {
-      return Math.round(end - start);
-    }
-    return null;
+    return {
+      durationSec,
+      viduCreditsCost:
+        typeof live.credits_cost === "number" ? live.credits_cost : null,
+      closeReason:
+        typeof live.close_reason === "string" && live.close_reason
+          ? live.close_reason
+          : null,
+      traceId:
+        typeof live.trace_id === "string" && live.trace_id
+          ? live.trace_id
+          : null,
+    };
   } catch {
     return null;
   }
@@ -214,7 +239,7 @@ export async function POST(req: NextRequest) {
   const isFinalize = recordMode === "finalize";
 
   // Verify stream ownership if tracked in OBS/session store
-  const obsSession = getObsSession(liveId);
+  const obsSession = await getObsSessionShared(liveId);
   if (
     obsSession?.ownerClerkUserId &&
     obsSession.ownerClerkUserId !== ctx.user.clerkUserId &&
@@ -261,10 +286,13 @@ export async function POST(req: NextRequest) {
   }
 
   const clientSec = secCheck.value;
-  const authoritativeSec = isFinalize
-    ? await fetchViduAuthoritativeDurationSec(liveId)
+  const authoritativeTelemetry = isFinalize
+    ? await fetchViduAuthoritativeTelemetry(liveId)
     : null;
-  const durationSec = Math.max(clientSec, authoritativeSec ?? 0);
+  const durationSec = Math.max(
+    clientSec,
+    authoritativeTelemetry?.durationSec ?? 0
+  );
   if (durationSec <= 0 && !isFinalize) {
     const curBal = Number(
       ctx.profile?.credits_balance ?? ctx.fallbackBilling?.creditsBalance ?? 0
@@ -278,8 +306,26 @@ export async function POST(req: NextRequest) {
 
   // Vidu S3-Editing consumes 1 credit per second
   const nowIso = new Date().toISOString();
+  const telemetryTag =
+    isFinalize && authoritativeTelemetry
+      ? [
+          authoritativeTelemetry.viduCreditsCost !== null
+            ? `vidu_cost=${authoritativeTelemetry.viduCreditsCost}`
+            : null,
+          authoritativeTelemetry.closeReason
+            ? `reason=${authoritativeTelemetry.closeReason}`
+            : null,
+          authoritativeTelemetry.traceId
+            ? `trace=${authoritativeTelemetry.traceId}`
+            : null,
+        ]
+          .filter(Boolean)
+          .join(";")
+      : "";
   const ledgerNote = isFinalize
-    ? `stream:${liveId}`
+    ? telemetryTag
+      ? `stream:${liveId}|${telemetryTag}`
+      : `stream:${liveId}`
     : `stream:${liveId}:heartbeat`;
   const supabase = isSupabaseConfigured() ? getSupabaseAdmin() : null;
 
@@ -463,6 +509,29 @@ export async function POST(req: NextRequest) {
     // Non-fatal
   }
 
+  if (isFinalize && isResendConfigured() && ctx.user?.email) {
+    if (totalSessionCredits >= 30) {
+      void sendGoldstreamEmail({
+        to: ctx.user.email,
+        template: "session_receipt",
+        userId: ctx.profile?.id,
+        meta: {
+          liveId,
+          durationSeconds: durationSec,
+          creditsUsed: totalSessionCredits,
+        },
+      });
+    }
+    if (!ctx.isAdmin && nextBalance <= 120) {
+      void sendGoldstreamEmail({
+        to: ctx.user.email,
+        template: "low_credits",
+        userId: ctx.profile?.id,
+        meta: { credits: nextBalance },
+      });
+    }
+  }
+
   return NextResponse.json({
     recorded: true,
     mode: recordMode,
@@ -470,5 +539,6 @@ export async function POST(req: NextRequest) {
     deltaDeducted,
     creditBalance: nextBalance,
     exhausted: !ctx.isAdmin && nextBalance <= 0,
+    telemetry: authoritativeTelemetry,
   });
 }
