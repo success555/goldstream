@@ -153,6 +153,7 @@ export function StudioSection({
     globalDefaults?.resolution ?? "720p"
   );
   const [savingGlobalDefaults, setSavingGlobalDefaults] = useState(false);
+  const [presetSavedFeedback, setPresetSavedFeedback] = useState(false);
   const [globalDefaultsNotice, setGlobalDefaultsNotice] = useState<{
     ok: boolean;
     message: string;
@@ -366,7 +367,11 @@ export function StudioSection({
       backgroundImage,
       savedAt: new Date().toISOString(),
     });
-    setSavedPresets(updated);
+    if (updated.length > 0) {
+      setSavedPresets(updated);
+      setPresetSavedFeedback(true);
+      setTimeout(() => setPresetSavedFeedback(false), 2500);
+    }
     setValidationError(null);
   };
 
@@ -1456,9 +1461,13 @@ export function StudioSection({
                 <button
                   type="button"
                   onClick={handleSaveCurrentPreset}
-                  className="shrink-0 rounded-lg border border-amber-400/50 bg-amber-500/20 px-2.5 py-1 text-[11px] font-semibold text-amber-200 transition hover:bg-amber-500/30"
+                  className={`shrink-0 rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition ${
+                    presetSavedFeedback
+                      ? "border-emerald-400/60 bg-emerald-500/20 text-emerald-200"
+                      : "border-amber-400/50 bg-amber-500/20 text-amber-200 hover:bg-amber-500/30"
+                  }`}
                 >
-                  + Save Preset
+                  {presetSavedFeedback ? "Saved ✓" : "+ Save Preset"}
                 </button>
               </div>
 
@@ -1494,7 +1503,7 @@ export function StudioSection({
                               <button
                                 type="button"
                                 onClick={() => handleApplyPreset(preset)}
-                                className="flex w-full items-center gap-2 p-2 text-left"
+                                className="flex w-full items-center gap-2 p-2 pr-8 text-left"
                               >
                                 {thumbUri && (
                                   // eslint-disable-next-line @next/next/no-img-element

@@ -16,6 +16,7 @@ interface ClerkClientSyncProps {
     isLoaded: boolean;
     isSignedIn: boolean;
     isAdmin: boolean;
+    userId?: string | null;
     emailVerificationRequired?: boolean;
     pendingEmail?: string | null;
   }) => void;
@@ -76,6 +77,7 @@ export function ClerkClientSync({ onSync, onLoggedOut }: ClerkClientSyncProps) {
       isLoaded: true,
       isSignedIn: verifiedSignedIn,
       isAdmin: Boolean(verifiedSignedIn && role === "admin"),
+      userId: verifiedSignedIn ? (user?.id ?? null) : null,
       emailVerificationRequired,
       pendingEmail: primaryEmailObj?.emailAddress ?? null,
     });

@@ -82,6 +82,9 @@ export function GoldstreamApp({
     initialContext.clerkConfigured
   );
   const [signedIn, setSignedIn] = useState(initialSignedIn);
+  const [currentUserId, setCurrentUserId] = useState<string | null>(
+    initialContext.user?.clerkUserId ?? null
+  );
   const [clientAuthLoaded, setClientAuthLoaded] = useState(
     !initialContext.clerkConfigured
   );
@@ -116,12 +119,16 @@ export function GoldstreamApp({
       isLoaded: boolean;
       isSignedIn: boolean;
       isAdmin: boolean;
+      userId?: string | null;
       emailVerificationRequired?: boolean;
       pendingEmail?: string | null;
     }) => {
       setClientAuthLoaded(state.isLoaded);
       setSignedIn(state.isSignedIn);
       setRealIsAdmin(state.isAdmin);
+      if (state.userId !== undefined) {
+        setCurrentUserId(state.userId);
+      }
       setEmailVerificationRequired(Boolean(state.emailVerificationRequired));
       if (state.pendingEmail !== undefined) {
         setPendingEmail(state.pendingEmail);
@@ -153,6 +160,9 @@ export function GoldstreamApp({
 
         if (serverSignedIn) {
           setSignedIn(true);
+          if (ctx?.user?.clerkUserId) {
+            setCurrentUserId(String(ctx.user.clerkUserId));
+          }
           const adminFlag = Boolean(ctx?.isAdmin);
           setRealIsAdmin(adminFlag);
           const bal =
@@ -214,6 +224,7 @@ export function GoldstreamApp({
 
   const handleLoggedOut = useCallback(() => {
     setSignedIn(false);
+    setCurrentUserId(null);
     setRealIsAdmin(false);
     setPreviewAsUser(false);
     setEmailVerificationRequired(false);
@@ -378,7 +389,7 @@ export function GoldstreamApp({
                   setDemoMode(Boolean(next.demoMode));
                 }}
                 isAdmin={effectiveAdmin}
-                userId={initialContext.user?.clerkUserId ?? null}
+                userId={currentUserId}
                 customToken={customToken}
                 customHost={customHost}
                 onCreditsChange={setCreditBalance}

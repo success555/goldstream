@@ -32,6 +32,9 @@ const STORE_PRESETS = "saved_presets";
 const MAX_ASSETS_PER_USER = 12;
 const MAX_PRESETS_PER_USER = 8;
 
+const PRESET_LS_PREFIX = "goldstream:private-presets:v2:";
+const ASSET_LS_PREFIX = "goldstream:private-assets:v2:";
+
 function openPresetDb(): Promise<IDBDatabase | null> {
   if (typeof window === "undefined" || !("indexedDB" in window)) {
     return Promise.resolve(null);
@@ -65,6 +68,35 @@ function requestToPromise<T>(req: IDBRequest<T>): Promise<T> {
   });
 }
 
+function readLocalFallback<T extends { ownerUserId: string; savedAt: string }>(
+  key: string,
+  ownerUserId: string,
+  limit: number
+): T[] {
+  if (typeof window === "undefined") return [];
+  try {
+    const raw = window.localStorage.getItem(key);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return (parsed as T[])
+      .filter((r) => r && r.ownerUserId === ownerUserId)
+      .sort((a, b) => String(b.savedAt).localeCompare(String(a.savedAt)))
+      .slice(0, limit);
+  } catch {
+    return [];
+  }
+}
+
+function writeLocalFallback<T>(key: string, items: T[]): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(key, JSON.stringify(items));
+  } catch {
+    // Ignore localStorage quota failures; IndexedDB holds larger image sets
+  }
+}
+
 export function clearLegacyPresetLocalStorage(userId?: string | null): void {
   if (typeof window === "undefined") return;
   try {
@@ -82,20 +114,37 @@ export async function listUserSavedAssets(
   ownerUserId: string
 ): Promise<LocalSavedImageRecord[]> {
   if (!ownerUserId) return [];
+  const lsKey = `${ASSET_LS_PREFIX}${ownerUserId}`;
   const db = await openPresetDb();
-  if (!db) return [];
+  if (!db) {
+    return readLocalFallback<LocalSavedImageRecord>(
+      lsKey,
+      ownerUserId,
+      MAX_ASSETS_PER_USER
+    );
+  }
   try {
     const tx = db.transaction(STORE_ASSETS, "readonly");
     const index = tx.objectStore(STORE_ASSETS).index("by_owner");
     const rows = (await requestToPromise(
       index.getAll(ownerUserId)
     )) as LocalSavedImageRecord[];
-    return rows
+    const clean = rows
       .filter((r) => r.ownerUserId === ownerUserId)
       .sort((a, b) => b.savedAt.localeCompare(a.savedAt))
       .slice(0, MAX_ASSETS_PER_USER);
+    if (clean.length > 0) return clean;
+    return readLocalFallback<LocalSavedImageRecord>(
+      lsKey,
+      ownerUserId,
+      MAX_ASSETS_PER_USER
+    );
   } catch {
-    return [];
+    return readLocalFallback<LocalSavedImageRecord>(
+      lsKey,
+      ownerUserId,
+      MAX_ASSETS_PER_USER
+    );
   } finally {
     db.close();
   }
@@ -107,28 +156,31 @@ export async function saveUserAsset(
   image: UploadedImageValue
 ): Promise<LocalSavedImageRecord[]> {
   if (!ownerUserId) return [];
+  const existing = await listUserSavedAssets(ownerUserId);
+  const duplicates = existing.filter(
+    (item) =>
+      item.assetType === assetType && item.image.dataUri === image.dataUri
+  );
+  const remaining = existing.filter(
+    (item) =>
+      !(item.assetType === assetType && item.image.dataUri === image.dataUri)
+  );
+  const overflow = remaining.slice(MAX_ASSETS_PER_USER - 1);
+
+  const record: LocalSavedImageRecord = {
+    id: `asset_${assetType}_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+    ownerUserId,
+    assetType,
+    image,
+    savedAt: new Date().toISOString(),
+  };
+
+  const nextList = [record, ...remaining].slice(0, MAX_ASSETS_PER_USER);
+  writeLocalFallback(`${ASSET_LS_PREFIX}${ownerUserId}`, nextList);
+
   const db = await openPresetDb();
-  if (!db) return [];
+  if (!db) return nextList;
   try {
-    const existing = await listUserSavedAssets(ownerUserId);
-    const duplicates = existing.filter(
-      (item) =>
-        item.assetType === assetType && item.image.dataUri === image.dataUri
-    );
-    const remaining = existing.filter(
-      (item) =>
-        !(item.assetType === assetType && item.image.dataUri === image.dataUri)
-    );
-    const overflow = remaining.slice(MAX_ASSETS_PER_USER - 1);
-
-    const record: LocalSavedImageRecord = {
-      id: `asset_${assetType}_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-      ownerUserId,
-      assetType,
-      image,
-      savedAt: new Date().toISOString(),
-    };
-
     const tx = db.transaction(STORE_ASSETS, "readwrite");
     const store = tx.objectStore(STORE_ASSETS);
     for (const dup of duplicates) {
@@ -142,9 +194,9 @@ export async function saveUserAsset(
       tx.oncomplete = () => resolve();
       tx.onerror = () => resolve();
     });
-    return [record, ...remaining].slice(0, MAX_ASSETS_PER_USER);
+    return nextList;
   } catch {
-    return [];
+    return nextList;
   } finally {
     db.close();
   }
@@ -155,6 +207,14 @@ export async function deleteUserAsset(
   id: string
 ): Promise<void> {
   if (!ownerUserId || !id) return;
+  const lsKey = `${ASSET_LS_PREFIX}${ownerUserId}`;
+  const fallbackList = readLocalFallback<LocalSavedImageRecord>(
+    lsKey,
+    ownerUserId,
+    MAX_ASSETS_PER_USER
+  ).filter((item) => item.id !== id);
+  writeLocalFallback(lsKey, fallbackList);
+
   const db = await openPresetDb();
   if (!db) return;
   try {
@@ -166,6 +226,10 @@ export async function deleteUserAsset(
     if (row && row.ownerUserId === ownerUserId) {
       store.delete(id);
     }
+    await new Promise<void>((resolve) => {
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+    });
   } catch {
     // Ignore delete failures
   } finally {
@@ -177,20 +241,37 @@ export async function listUserSavedPresets(
   ownerUserId: string
 ): Promise<SavedStudioPresetRecord[]> {
   if (!ownerUserId) return [];
+  const lsKey = `${PRESET_LS_PREFIX}${ownerUserId}`;
   const db = await openPresetDb();
-  if (!db) return [];
+  if (!db) {
+    return readLocalFallback<SavedStudioPresetRecord>(
+      lsKey,
+      ownerUserId,
+      MAX_PRESETS_PER_USER
+    );
+  }
   try {
     const tx = db.transaction(STORE_PRESETS, "readonly");
     const index = tx.objectStore(STORE_PRESETS).index("by_owner");
     const rows = (await requestToPromise(
       index.getAll(ownerUserId)
     )) as SavedStudioPresetRecord[];
-    return rows
+    const clean = rows
       .filter((r) => r.ownerUserId === ownerUserId)
       .sort((a, b) => b.savedAt.localeCompare(a.savedAt))
       .slice(0, MAX_PRESETS_PER_USER);
+    if (clean.length > 0) return clean;
+    return readLocalFallback<SavedStudioPresetRecord>(
+      lsKey,
+      ownerUserId,
+      MAX_PRESETS_PER_USER
+    );
   } catch {
-    return [];
+    return readLocalFallback<SavedStudioPresetRecord>(
+      lsKey,
+      ownerUserId,
+      MAX_PRESETS_PER_USER
+    );
   } finally {
     db.close();
   }
@@ -201,18 +282,42 @@ export async function saveUserPreset(
   preset: Omit<SavedStudioPresetRecord, "ownerUserId">
 ): Promise<SavedStudioPresetRecord[]> {
   if (!ownerUserId) return [];
-  const db = await openPresetDb();
-  if (!db) return [];
-  try {
-    const existing = await listUserSavedPresets(ownerUserId);
-    const overflow = existing.slice(MAX_PRESETS_PER_USER - 1);
-    const record: SavedStudioPresetRecord = {
-      ...preset,
-      ownerUserId,
-    };
+  const existing = await listUserSavedPresets(ownerUserId);
+  const duplicates = existing.filter(
+    (item) =>
+      item.outputMode === preset.outputMode &&
+      (item.targetImage?.dataUri ?? null) ===
+        (preset.targetImage?.dataUri ?? null) &&
+      (item.backgroundImage?.dataUri ?? null) ===
+        (preset.backgroundImage?.dataUri ?? null)
+  );
+  const remaining = existing.filter(
+    (item) =>
+      !(
+        item.outputMode === preset.outputMode &&
+        (item.targetImage?.dataUri ?? null) ===
+          (preset.targetImage?.dataUri ?? null) &&
+        (item.backgroundImage?.dataUri ?? null) ===
+          (preset.backgroundImage?.dataUri ?? null)
+      )
+  );
+  const overflow = remaining.slice(MAX_PRESETS_PER_USER - 1);
+  const record: SavedStudioPresetRecord = {
+    ...preset,
+    ownerUserId,
+  };
 
+  const nextList = [record, ...remaining].slice(0, MAX_PRESETS_PER_USER);
+  writeLocalFallback(`${PRESET_LS_PREFIX}${ownerUserId}`, nextList);
+
+  const db = await openPresetDb();
+  if (!db) return nextList;
+  try {
     const tx = db.transaction(STORE_PRESETS, "readwrite");
     const store = tx.objectStore(STORE_PRESETS);
+    for (const dup of duplicates) {
+      store.delete(dup.id);
+    }
     for (const old of overflow) {
       store.delete(old.id);
     }
@@ -221,9 +326,9 @@ export async function saveUserPreset(
       tx.oncomplete = () => resolve();
       tx.onerror = () => resolve();
     });
-    return [record, ...existing].slice(0, MAX_PRESETS_PER_USER);
+    return nextList;
   } catch {
-    return [];
+    return nextList;
   } finally {
     db.close();
   }
@@ -234,6 +339,14 @@ export async function deleteUserPreset(
   id: string
 ): Promise<void> {
   if (!ownerUserId || !id) return;
+  const lsKey = `${PRESET_LS_PREFIX}${ownerUserId}`;
+  const fallbackList = readLocalFallback<SavedStudioPresetRecord>(
+    lsKey,
+    ownerUserId,
+    MAX_PRESETS_PER_USER
+  ).filter((item) => item.id !== id);
+  writeLocalFallback(lsKey, fallbackList);
+
   const db = await openPresetDb();
   if (!db) return;
   try {
@@ -245,6 +358,10 @@ export async function deleteUserPreset(
     if (row && row.ownerUserId === ownerUserId) {
       store.delete(id);
     }
+    await new Promise<void>((resolve) => {
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+    });
   } catch {
     // Ignore delete failures
   } finally {
