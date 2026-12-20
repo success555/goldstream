@@ -189,6 +189,7 @@ interface RecordUsageBody {
   model?: string;
   outputMode?: "subject_and_bg" | "subject_only" | "background_only";
   resolution?: string;
+  mode?: "heartbeat" | "finalize";
 }
 
 export async function POST(req: NextRequest) {
@@ -208,6 +209,9 @@ export async function POST(req: NextRequest) {
   if (!liveId || !/^[a-zA-Z0-9_-]{4,64}$/.test(liveId)) {
     return NextResponse.json({ recorded: false }, { status: 400 });
   }
+
+  const recordMode = body.mode === "heartbeat" ? "heartbeat" : "finalize";
+  const isFinalize = recordMode === "finalize";
 
   // Verify stream ownership if tracked in OBS/session store
   const obsSession = getObsSession(liveId);
@@ -257,16 +261,26 @@ export async function POST(req: NextRequest) {
   }
 
   const clientSec = secCheck.value;
-  const authoritativeSec = await fetchViduAuthoritativeDurationSec(liveId);
+  const authoritativeSec = isFinalize
+    ? await fetchViduAuthoritativeDurationSec(liveId)
+    : null;
   const durationSec = Math.max(clientSec, authoritativeSec ?? 0);
-  if (durationSec <= 0) {
-    return NextResponse.json({ recorded: false });
+  if (durationSec <= 0 && !isFinalize) {
+    const curBal = Number(
+      ctx.profile?.credits_balance ?? ctx.fallbackBilling?.creditsBalance ?? 0
+    );
+    return NextResponse.json({
+      recorded: false,
+      creditBalance: curBal,
+      exhausted: !ctx.isAdmin && curBal <= 0,
+    });
   }
 
   // Vidu S3-Editing consumes 1 credit per second
-  const creditsUsed = durationSec;
   const nowIso = new Date().toISOString();
-  const ledgerNote = `stream:${liveId}`;
+  const ledgerNote = isFinalize
+    ? `stream:${liveId}`
+    : `stream:${liveId}:heartbeat`;
   const supabase = isSupabaseConfigured() ? getSupabaseAdmin() : null;
 
   let nextBalance = Math.max(
@@ -277,13 +291,15 @@ export async function POST(req: NextRequest) {
         0
     )
   );
-  let alreadyRecorded = false;
+  let alreadyFinalized = false;
+  let alreadyBilledCredits = 0;
+  let deltaDeducted = 0;
+  let totalSessionCredits = Math.max(0, durationSec);
 
   if (supabase && ctx.profile) {
-    // Check ownership & idempotency in Supabase first
     const { data: existingSession } = await supabase
       .from("stream_sessions")
-      .select("id, user_id, status, credits_used")
+      .select("id, user_id, status, credits_used, duration_seconds")
       .eq("vidu_live_id", liveId)
       .maybeSingle();
 
@@ -296,47 +312,47 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     }
 
-    const { data: existingLedger } = await supabase
-      .from("credit_ledger")
-      .select("id")
-      .eq("user_id", ctx.profile.id)
-      .eq("reason", "stream_usage")
-      .eq("notes", ledgerNote)
-      .maybeSingle();
+    alreadyBilledCredits = Math.max(
+      0,
+      Math.round(Number(existingSession?.credits_used ?? 0))
+    );
 
-    if (
-      existingLedger ||
-      (existingSession?.status === "ended" &&
-        Number(existingSession.credits_used ?? 0) > 0)
-    ) {
-      alreadyRecorded = true;
+    if (existingSession?.status === "ended") {
+      alreadyFinalized = true;
     }
 
-    if (!alreadyRecorded) {
+    if (!alreadyFinalized) {
+      totalSessionCredits = Math.max(alreadyBilledCredits, durationSec);
+      const incrementalCredits = Math.max(
+        0,
+        totalSessionCredits - alreadyBilledCredits
+      );
+      const currentSbBal = Math.max(0, Number(ctx.profile.credits_balance ?? 0));
+      deltaDeducted = Math.min(currentSbBal, incrementalCredits);
+      const updatedTotalCredits = alreadyBilledCredits + deltaDeducted;
+
+      const sessionPayload: Record<string, unknown> = {
+        user_id: ctx.profile.id,
+        vidu_live_id: liveId,
+        model: modelCheck.value,
+        output_mode: outputModeCheck.value,
+        resolution: resCheck.value,
+        status: isFinalize ? "ended" : "active",
+        duration_seconds: totalSessionCredits,
+        credits_used: updatedTotalCredits,
+      };
+      if (isFinalize) {
+        sessionPayload.ended_at = nowIso;
+      }
+
       const { data: sessionRow } = await supabase
         .from("stream_sessions")
-        .upsert(
-          {
-            user_id: ctx.profile.id,
-            vidu_live_id: liveId,
-            model: modelCheck.value,
-            output_mode: outputModeCheck.value,
-            resolution: resCheck.value,
-            status: "ended",
-            duration_seconds: durationSec,
-            credits_used: creditsUsed,
-            ended_at: nowIso,
-          },
-          { onConflict: "vidu_live_id" }
-        )
+        .upsert(sessionPayload, { onConflict: "vidu_live_id" })
         .select("id")
         .maybeSingle();
 
-      // Deduct atomically up to available balance via RPC, or safely fall back
-      const currentSbBal = Number(ctx.profile.credits_balance ?? 0);
-      const deductDelta = -Math.min(currentSbBal, creditsUsed);
-
-      if (deductDelta !== 0) {
+      if (deltaDeducted > 0) {
+        const deductDelta = -deltaDeducted;
         const rpcRes = await supabase.rpc("apply_credit_adjustment", {
           p_user_id: ctx.profile.id,
           p_delta: deductDelta,
@@ -363,10 +379,12 @@ export async function POST(req: NextRequest) {
       } else {
         nextBalance = currentSbBal;
       }
+
+      totalSessionCredits = updatedTotalCredits;
     }
   }
 
-  // Sync / record in Clerk publicMetadata idempotently as well
+  // Sync / record in Clerk publicMetadata incrementally & idempotently
   try {
     const clerk = getGoldstreamClerkClient();
     const clerkUser = await clerk.users.getUser(ctx.user.clerkUserId);
@@ -374,43 +392,83 @@ export async function POST(req: NextRequest) {
     const recordedIds = Array.isArray(pub.recordedLiveIds)
       ? (pub.recordedLiveIds as string[])
       : [];
+    const sessionBilledMap: Record<string, number> =
+      pub.sessionBilled && typeof pub.sessionBilled === "object"
+        ? { ...(pub.sessionBilled as Record<string, number>) }
+        : {};
 
-    if (!alreadyRecorded && !recordedIds.includes(liveId)) {
-      const prevAllTime = Math.max(0, Number(pub.creditsUsedAllTime ?? 0) || 0);
-      const prevWeek = Math.max(
-        0,
-        Number(pub.creditsStreamedThisWeek ?? 0) || 0
-      );
-      const prevMetaBalance = Math.max(0, Number(pub.creditsBalance ?? 0) || 0);
-      if (!ctx.profile) {
-        nextBalance = Math.max(0, prevMetaBalance - creditsUsed);
-      }
-      await clerk.users.updateUserMetadata(ctx.user.clerkUserId, {
-        publicMetadata: {
-          ...pub,
-          creditsBalance: nextBalance,
-          creditsUsedAllTime: prevAllTime + creditsUsed,
-          creditsStreamedThisWeek: prevWeek + creditsUsed,
-          previousStreamCredits: creditsUsed,
-          previousStreamDurationSec: durationSec,
-          previousStreamAt: nowIso,
-          recordedLiveIds: [...recordedIds.slice(-30), liveId],
-        },
-      });
-    } else if (alreadyRecorded) {
+    if (recordedIds.includes(liveId)) {
+      alreadyFinalized = true;
+    }
+
+    if (alreadyFinalized) {
       return NextResponse.json({
         recorded: false,
         duplicate: true,
         creditBalance: nextBalance,
+        exhausted: !ctx.isAdmin && nextBalance <= 0,
       });
     }
+
+    const prevMetaBilled = Math.max(
+      0,
+      Math.round(Number(sessionBilledMap[liveId] ?? 0))
+    );
+    const effectiveAlreadyBilled = Math.max(alreadyBilledCredits, prevMetaBilled);
+    const effectiveTargetTotal = Math.max(effectiveAlreadyBilled, durationSec);
+
+    if (!ctx.profile) {
+      const prevMetaBalance = Math.max(0, Number(pub.creditsBalance ?? 0) || 0);
+      const needed = Math.max(0, effectiveTargetTotal - effectiveAlreadyBilled);
+      deltaDeducted = Math.min(prevMetaBalance, needed);
+      nextBalance = Math.max(0, prevMetaBalance - deltaDeducted);
+      totalSessionCredits = effectiveAlreadyBilled + deltaDeducted;
+    } else if (deltaDeducted === 0 && effectiveTargetTotal > effectiveAlreadyBilled) {
+      totalSessionCredits = effectiveAlreadyBilled;
+    }
+
+    const metaDeltaUsed = Math.max(0, totalSessionCredits - prevMetaBilled);
+    const prevAllTime = Math.max(0, Number(pub.creditsUsedAllTime ?? 0) || 0);
+    const prevWeek = Math.max(
+      0,
+      Number(pub.creditsStreamedThisWeek ?? 0) || 0
+    );
+
+    if (isFinalize) {
+      delete sessionBilledMap[liveId];
+    } else {
+      sessionBilledMap[liveId] = totalSessionCredits;
+      const keys = Object.keys(sessionBilledMap);
+      if (keys.length > 8) {
+        delete sessionBilledMap[keys[0]];
+      }
+    }
+
+    await clerk.users.updateUserMetadata(ctx.user.clerkUserId, {
+      publicMetadata: {
+        ...pub,
+        creditsBalance: nextBalance,
+        creditsUsedAllTime: prevAllTime + metaDeltaUsed,
+        creditsStreamedThisWeek: prevWeek + metaDeltaUsed,
+        previousStreamCredits: totalSessionCredits,
+        previousStreamDurationSec: effectiveTargetTotal,
+        previousStreamAt: nowIso,
+        sessionBilled: sessionBilledMap,
+        recordedLiveIds: isFinalize
+          ? [...recordedIds.slice(-30), liveId]
+          : recordedIds,
+      },
+    });
   } catch {
     // Non-fatal
   }
 
   return NextResponse.json({
     recorded: true,
-    creditsUsed,
+    mode: recordMode,
+    creditsUsed: totalSessionCredits,
+    deltaDeducted,
     creditBalance: nextBalance,
+    exhausted: !ctx.isAdmin && nextBalance <= 0,
   });
 }

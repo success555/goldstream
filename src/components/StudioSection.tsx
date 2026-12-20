@@ -64,6 +64,8 @@ interface ProxyResult {
   latency_ms?: number;
   upstream_url?: string;
   obsAccessKey?: string;
+  creditBalance?: number;
+  maxSecondsRemaining?: number | null;
   data?: Record<string, unknown>;
   error?: string;
 }
@@ -163,7 +165,14 @@ export function StudioSection({
   const [copied, setCopied] = useState(false);
   const [creditsSummary, setCreditsSummary] =
     useState<DashboardCreditsSummary | null>(null);
+  const [liveElapsedSec, setLiveElapsedSec] = useState(0);
+  const [maxSessionSeconds, setMaxSessionSeconds] = useState<number | null>(
+    null
+  );
   const sessionStartedAtRef = useRef<number | null>(null);
+  const maxSessionSecondsRef = useRef<number | null>(null);
+  const sessionFinalizedRef = useRef(false);
+  const lastHeartbeatSecRef = useRef(0);
 
   const loadCreditsSummary = async () => {
     try {
@@ -560,6 +569,19 @@ export function StudioSection({
         }
         setSessionActive(true);
         sessionStartedAtRef.current = Date.now();
+        sessionFinalizedRef.current = false;
+        lastHeartbeatSecRef.current = 0;
+        setLiveElapsedSec(0);
+        const sessionBudget =
+          demoMode || isAdmin
+            ? null
+            : typeof json.maxSecondsRemaining === "number"
+            ? json.maxSecondsRemaining
+            : typeof creditsSummary?.creditBalance === "number"
+            ? creditsSummary.creditBalance
+            : null;
+        maxSessionSecondsRef.current = sessionBudget;
+        setMaxSessionSeconds(sessionBudget);
         const parsedSession = extractEditingSessionInfo(
           json.data,
           customHost || undefined
@@ -640,7 +662,23 @@ export function StudioSection({
               onHangup: (reason) => {
                 void aliRtcHandleRef.current?.disconnect();
                 aliRtcHandleRef.current = null;
+                if (obsPeerRef.current) {
+                  obsPeerRef.current.close();
+                  obsPeerRef.current = null;
+                }
+                if (outputVideoRef.current) {
+                  outputVideoRef.current.srcObject = null;
+                }
+                remoteAudioTrackRef.current = null;
                 unregisterActiveLiveId(parsedSession.liveId);
+                void syncObsDisplayState(parsedSession.liveId, false, parsedSession);
+                if (!demoMode) {
+                  void finalizeSessionCredits(parsedSession.liveId);
+                }
+                sessionStartedAtRef.current = null;
+                maxSessionSecondsRef.current = null;
+                setMaxSessionSeconds(null);
+                setLiveElapsedSec(0);
                 setSessionActive(false);
                 setWsAcked(false);
                 setRtcJoined(false);
@@ -699,7 +737,33 @@ export function StudioSection({
     void syncObsDisplayState(editingSession.liveId, true, editingSession);
   };
 
-  const handleStopSession = () => {
+  const finalizeSessionCredits = (liveId: string, elapsedOverride?: number) => {
+    if (sessionFinalizedRef.current) return;
+    sessionFinalizedRef.current = true;
+    const elapsedSec =
+      typeof elapsedOverride === "number"
+        ? elapsedOverride
+        : sessionStartedAtRef.current
+        ? Math.max(1, Math.round((Date.now() - sessionStartedAtRef.current) / 1000))
+        : 0;
+    if (elapsedSec <= 0) return;
+
+    void authFetch("/api/dashboard/credits", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      keepalive: true,
+      body: JSON.stringify({
+        viduLiveId: liveId,
+        durationSeconds: elapsedSec,
+        model,
+        outputMode,
+        resolution,
+        mode: "finalize",
+      }),
+    }).then(() => loadCreditsSummary());
+  };
+
+  const handleStopSession = (stopNotice?: string) => {
     if (socketHandleRef.current) {
       socketHandleRef.current.close();
       socketHandleRef.current = null;
@@ -720,32 +784,98 @@ export function StudioSection({
       unregisterActiveLiveId(editingSession.liveId);
       void syncObsDisplayState(editingSession.liveId, false, editingSession);
       if (!demoMode && sessionStartedAtRef.current) {
-        const elapsedSec = Math.max(
-          1,
-          Math.round((Date.now() - sessionStartedAtRef.current) / 1000)
-        );
-        void authFetch("/api/dashboard/credits", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          keepalive: true,
-          body: JSON.stringify({
-            viduLiveId: editingSession.liveId,
-            durationSeconds: elapsedSec,
-            model,
-            outputMode,
-            resolution,
-          }),
-        }).then(() => loadCreditsSummary());
+        finalizeSessionCredits(editingSession.liveId);
       }
     }
     sessionStartedAtRef.current = null;
+    maxSessionSecondsRef.current = null;
+    setMaxSessionSeconds(null);
+    setLiveElapsedSec(0);
     setSessionActive(false);
     setWsAcked(false);
     setRtcJoined(false);
     setRemoteOutputActive(false);
+    if (stopNotice) {
+      setValidationError(stopNotice);
+    }
   };
 
-  stopSessionRef.current = handleStopSession;
+  stopSessionRef.current = () => handleStopSession();
+
+  // Live per-second credit countdown + 15s server heartbeat + auto-cutoff at 0 credits
+  useEffect(() => {
+    if (!sessionActive || demoMode || !editingSession?.liveId) return;
+    const liveId = editingSession.liveId;
+    let cancelled = false;
+
+    const timer = setInterval(() => {
+      if (cancelled || !sessionStartedAtRef.current) return;
+      const elapsedSec = Math.max(
+        0,
+        Math.floor((Date.now() - sessionStartedAtRef.current) / 1000)
+      );
+      setLiveElapsedSec(elapsedSec);
+
+      const budget = maxSessionSecondsRef.current;
+      if (!isAdmin && budget !== null && elapsedSec >= budget) {
+        appendWsLog(
+          "Goldstream credits exhausted (0 remaining). Stopping live stream..."
+        );
+        handleStopSession(
+          "Your Goldstream credits ran out during the call, so the live stream was stopped automatically. Upgrade or top up your balance in Pricing to keep streaming."
+        );
+        return;
+      }
+
+      if (
+        elapsedSec >= lastHeartbeatSecRef.current + 15 &&
+        !sessionFinalizedRef.current
+      ) {
+        lastHeartbeatSecRef.current = elapsedSec;
+        void authFetch("/api/dashboard/credits", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            viduLiveId: liveId,
+            durationSeconds: elapsedSec,
+            model,
+            outputMode,
+            resolution,
+            mode: "heartbeat",
+          }),
+        })
+          .then(async (res) => {
+            if (!res.ok || cancelled) return;
+            const data = (await res.json()) as {
+              creditBalance?: number;
+              exhausted?: boolean;
+            };
+            if (typeof data.creditBalance === "number") {
+              const nextBal = data.creditBalance;
+              setCreditsSummary((prev) =>
+                prev ? { ...prev, creditBalance: nextBal } : prev
+              );
+              onCreditsChange?.(nextBal);
+            }
+            if (!isAdmin && data.exhausted && !sessionFinalizedRef.current) {
+              appendWsLog(
+                "Server confirmed 0 credits remaining. Ending live session..."
+              );
+              handleStopSession(
+                "Your Goldstream credits ran out during the call, so the live stream was stopped automatically. Upgrade or top up your balance in Pricing to keep streaming."
+              );
+            }
+          })
+          .catch(() => {});
+      }
+    }, 1000);
+
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sessionActive, demoMode, editingSession?.liveId, isAdmin]);
 
   const handleCopyJson = async () => {
     if (!result) return;
@@ -1048,7 +1178,7 @@ export function StudioSection({
             {sessionActive && (
               <button
                 type="button"
-                onClick={handleStopSession}
+                onClick={() => handleStopSession()}
                 className="flex min-h-[46px] items-center justify-center gap-2 rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-2.5 text-sm font-semibold text-rose-300 transition hover:bg-rose-500/20"
               >
                 <Square className="h-4 w-4" />
@@ -1077,6 +1207,23 @@ export function StudioSection({
                 </span>
               </div>
               <div className="flex items-center gap-2 font-mono text-[11px]">
+                {sessionActive && !demoMode && (
+                  <span
+                    className={`rounded-md px-2 py-0.5 ${
+                      !isAdmin &&
+                      maxSessionSeconds !== null &&
+                      Math.max(0, maxSessionSeconds - liveElapsedSec) <= 30
+                        ? "animate-pulse bg-amber-500/20 text-amber-300"
+                        : "bg-white/5 text-zinc-200"
+                    }`}
+                  >
+                    {Math.floor(liveElapsedSec / 60)}:
+                    {String(liveElapsedSec % 60).padStart(2, "0")}
+                    {!isAdmin && maxSessionSeconds !== null
+                      ? ` • ${Math.max(0, maxSessionSeconds - liveElapsedSec)}s left`
+                      : ""}
+                  </span>
+                )}
                 {isAdmin && wsAcked && (
                   <span className="rounded-md bg-emerald-500/15 px-2 py-0.5 text-emerald-300">
                     conn_init_ack

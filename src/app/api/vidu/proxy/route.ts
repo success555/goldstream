@@ -228,6 +228,9 @@ export async function POST(req: NextRequest) {
     ctx.isAdmin && payload.customToken?.trim()
       ? payload.customToken.trim()
       : serverToken;
+  const userCreditBalance = ctx.profile
+    ? Number(ctx.profile.credits_balance ?? 0)
+    : Number(ctx.fallbackBilling?.creditsBalance ?? 0);
   const isProd = process.env.NODE_ENV === "production";
   const useDemo =
     (Boolean(payload.demoMode) && (ctx.isAdmin || !serverToken || !isProd)) ||
@@ -264,6 +267,8 @@ export async function POST(req: NextRequest) {
       latency_ms: 42,
       upstream_url: `${DEFAULT_VIDU_HOST}${path}`,
       obsAccessKey,
+      creditBalance: userCreditBalance,
+      maxSecondsRemaining: null,
       data: demoData,
     });
   }
@@ -274,10 +279,7 @@ export async function POST(req: NextRequest) {
     path.startsWith("/live/v1/streams") &&
     !ctx.isAdmin
   ) {
-    const creditBalance = ctx.profile
-      ? Number(ctx.profile.credits_balance ?? 0)
-      : Number(ctx.fallbackBilling?.creditsBalance ?? 0);
-    if (creditBalance <= 0) {
+    if (userCreditBalance <= 0) {
       return NextResponse.json(
         {
           error:
@@ -403,6 +405,8 @@ export async function POST(req: NextRequest) {
       latency_ms: latencyMs,
       upstream_url: targetUrl,
       obsAccessKey,
+      creditBalance: userCreditBalance,
+      maxSecondsRemaining: ctx.isAdmin ? null : userCreditBalance,
       data: parsedData,
     });
   } catch (err) {
