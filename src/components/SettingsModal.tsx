@@ -1,7 +1,7 @@
 "use client";
 
-import React from "react";
-import { X, ShieldCheck, KeyRound, Server, Sparkles, Database, Mail, Users } from "lucide-react";
+import React, { useState } from "react";
+import { X, ShieldCheck, KeyRound, Server, Sparkles, Database, Mail, Users, Globe, Loader2 } from "lucide-react";
 import { DEFAULT_VIDU_HOST } from "@/lib/vidu-docs";
 
 interface SettingsModalProps {
@@ -17,6 +17,11 @@ interface SettingsModalProps {
   setCustomToken: (val: string) => void;
   customHost: string;
   setCustomHost: (val: string) => void;
+  onSaveGlobalDefaults?: () => Promise<{
+    ok: boolean;
+    error?: string;
+    warning?: string;
+  }>;
 }
 
 export function SettingsModal({
@@ -32,8 +37,44 @@ export function SettingsModal({
   setCustomToken,
   customHost,
   setCustomHost,
+  onSaveGlobalDefaults,
 }: SettingsModalProps) {
+  const [savingGlobal, setSavingGlobal] = useState(false);
+  const [globalNotice, setGlobalNotice] = useState<{
+    ok: boolean;
+    message: string;
+  } | null>(null);
+
   if (!open) return null;
+
+  const handleSaveGlobalClick = async () => {
+    if (!onSaveGlobalDefaults) return;
+    setSavingGlobal(true);
+    setGlobalNotice(null);
+    try {
+      const res = await onSaveGlobalDefaults();
+      if (res.ok) {
+        setGlobalNotice({
+          ok: true,
+          message:
+            res.warning ||
+            `${demoMode ? "DEMO" : "LIVE"} mode saved as the default for all users.`,
+        });
+      } else {
+        setGlobalNotice({
+          ok: false,
+          message: res.error || "Could not save global mode default.",
+        });
+      }
+    } catch {
+      setGlobalNotice({
+        ok: false,
+        message: "Network error saving global mode default.",
+      });
+    } finally {
+      setSavingGlobal(false);
+    }
+  };
 
   return (
     <div
@@ -162,7 +203,34 @@ export function SettingsModal({
           </div>
         </div>
 
-        <div className="mt-6 flex justify-end gap-2 border-t border-white/10 pt-4">
+        {globalNotice && (
+          <div
+            className={`mt-4 rounded-xl border px-3 py-2 text-xs ${
+              globalNotice.ok
+                ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
+                : "border-rose-500/30 bg-rose-500/10 text-rose-300"
+            }`}
+          >
+            {globalNotice.message}
+          </div>
+        )}
+
+        <div className="mt-6 flex flex-wrap items-center justify-end gap-2 border-t border-white/10 pt-4">
+          {onSaveGlobalDefaults && (
+            <button
+              type="button"
+              disabled={savingGlobal}
+              onClick={handleSaveGlobalClick}
+              className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-2 text-xs font-semibold text-amber-300 transition hover:bg-amber-500/20 disabled:opacity-60"
+            >
+              {savingGlobal ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Globe className="h-3.5 w-3.5" />
+              )}
+              Save Mode for All Users
+            </button>
+          )}
           <button
             type="button"
             onClick={onClose}

@@ -20,6 +20,7 @@ import {
   performFullGoldstreamLogout,
 } from "@/lib/clerk-client-auth";
 import type { GoldstreamSessionContext } from "@/lib/auth";
+import type { StudioDefaults } from "@/lib/studio-defaults";
 
 interface GoldstreamAppProps {
   initialContext: GoldstreamSessionContext;
@@ -69,6 +70,11 @@ export function GoldstreamApp({
   });
 
   const [demoMode, setDemoMode] = useState(!initialViduHasKey);
+  const [studioDefaults, setStudioDefaults] = useState<StudioDefaults>({
+    model: "vidu-s3",
+    resolution: "720p",
+    demoMode: !initialViduHasKey,
+  });
   const [hasServerKey, setHasServerKey] = useState(initialViduHasKey);
   const [realIsAdmin, setRealIsAdmin] = useState(initialAdmin);
   const [previewAsUser, setPreviewAsUser] = useState(false);
@@ -185,10 +191,20 @@ export function GoldstreamApp({
       .then((data) => {
         if (typeof data?.has_server_key === "boolean") {
           setHasServerKey(data.has_server_key);
-          if (data.has_server_key) setDemoMode(false);
+          if (!data.has_server_key) setDemoMode(true);
         }
         if (data?.default_host) {
           setCustomHost(data.default_host);
+        }
+      })
+      .catch(() => {});
+
+    authFetch("/api/studio-defaults", { cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (data?.defaults) {
+          setStudioDefaults(data.defaults);
+          setDemoMode(Boolean(data.defaults.demoMode));
         }
       })
       .catch(() => {});
@@ -355,6 +371,12 @@ export function GoldstreamApp({
                 activeTab !== "tutorial")) && (
               <StudioSection
                 demoMode={demoMode}
+                setDemoMode={effectiveAdmin ? setDemoMode : undefined}
+                globalDefaults={studioDefaults}
+                onGlobalDefaultsSaved={(next) => {
+                  setStudioDefaults(next);
+                  setDemoMode(Boolean(next.demoMode));
+                }}
                 isAdmin={effectiveAdmin}
                 userId={initialContext.user?.clerkUserId ?? null}
                 customToken={customToken}
@@ -440,6 +462,36 @@ export function GoldstreamApp({
         setCustomToken={setCustomToken}
         customHost={customHost}
         setCustomHost={setCustomHost}
+        onSaveGlobalDefaults={
+          effectiveAdmin
+            ? async () => {
+                const res = await authFetch("/api/studio-defaults", {
+                  method: "PUT",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({ demoMode }),
+                });
+                const data = await res.json().catch(() => ({}));
+                if (res.ok && data?.defaults) {
+                  setStudioDefaults(data.defaults);
+                  setDemoMode(Boolean(data.defaults.demoMode));
+                  return {
+                    ok: true as const,
+                    warning:
+                      typeof data.warning === "string"
+                        ? data.warning
+                        : undefined,
+                  };
+                }
+                return {
+                  ok: false as const,
+                  error:
+                    typeof data?.error === "string"
+                      ? data.error
+                      : "Could not save global mode default.",
+                };
+              }
+            : undefined
+        }
       />
     </div>
   );

@@ -8,6 +8,7 @@ import {
 } from "@/lib/obs-session-store";
 import { DEFAULT_VIDU_HOST } from "@/lib/vidu-docs";
 import { safePublicErrorMessage } from "@/lib/log-redaction";
+import { getGlobalStudioDefaults } from "@/lib/studio-defaults";
 import {
   ALLOWED_MODELS,
   ALLOWED_RESOLUTIONS,
@@ -231,14 +232,37 @@ export async function POST(req: NextRequest) {
   const userCreditBalance = ctx.profile
     ? Number(ctx.profile.credits_balance ?? 0)
     : Number(ctx.fallbackBilling?.creditsBalance ?? 0);
-  const isProd = process.env.NODE_ENV === "production";
+  const { defaults: globalDefaults } = await getGlobalStudioDefaults();
+
+  const effectiveBody =
+    payload.body && typeof payload.body === "object" && !Array.isArray(payload.body)
+      ? { ...payload.body }
+      : undefined;
+
+  if (
+    effectiveBody &&
+    !ctx.isAdmin &&
+    method === "POST" &&
+    path.startsWith("/live/v1/streams")
+  ) {
+    effectiveBody.model = globalDefaults.model;
+    effectiveBody.resolution =
+      globalDefaults.model === "vidu-s3" &&
+      (globalDefaults.resolution === "480p" ||
+        globalDefaults.resolution === "540p")
+        ? "720p"
+        : globalDefaults.resolution;
+  }
+
   const useDemo =
-    (Boolean(payload.demoMode) && (ctx.isAdmin || !serverToken || !isProd)) ||
+    (ctx.isAdmin
+      ? Boolean(payload.demoMode)
+      : globalDefaults.demoMode) ||
     !activeToken ||
     method === "WSS";
 
   if (useDemo) {
-    const demoData = buildDemoResponse(method, path, payload.body);
+    const demoData = buildDemoResponse(method, path, effectiveBody);
     let obsAccessKey: string | undefined;
     if (path.startsWith("/live/v1/streams")) {
       const live = demoData.live as { id?: string } | undefined;
@@ -248,9 +272,9 @@ export async function POST(req: NextRequest) {
           liveId: String(live.id),
           active: true,
           demoMode: true,
-          model: String(payload.body?.model ?? "vidu-s3"),
+          model: String(effectiveBody?.model ?? "vidu-s3"),
           outputMode: "subject_and_bg",
-          resolution: String(payload.body?.resolution ?? "1080p"),
+          resolution: String(effectiveBody?.resolution ?? "720p"),
           renderUid:
             typeof demoData.render_uid === "string"
               ? demoData.render_uid
@@ -327,7 +351,7 @@ export async function POST(req: NextRequest) {
         Authorization: `Token ${activeToken}`,
         "Content-Type": "application/json",
       },
-      body: method === "GET" ? undefined : JSON.stringify(payload.body ?? {}),
+      body: method === "GET" ? undefined : JSON.stringify(effectiveBody ?? {}),
     });
 
     const latencyMs = Date.now() - startedAt;
@@ -373,8 +397,8 @@ export async function POST(req: NextRequest) {
                 {
                   user_id: ctx.profile.id,
                   vidu_live_id: liveId,
-                  model: String(payload.body?.model ?? "vidu-s3"),
-                  resolution: String(payload.body?.resolution ?? "720p"),
+                  model: String(effectiveBody?.model ?? "vidu-s3"),
+                  resolution: String(effectiveBody?.resolution ?? "720p"),
                   status: "waiting",
                   started_at: new Date().toISOString(),
                 },
@@ -388,9 +412,9 @@ export async function POST(req: NextRequest) {
           liveId,
           active: true,
           demoMode: false,
-          model: String(payload.body?.model ?? "vidu-s3"),
+          model: String(effectiveBody?.model ?? "vidu-s3"),
           outputMode: "subject_and_bg",
-          resolution: String(payload.body?.resolution ?? "720p"),
+          resolution: String(effectiveBody?.resolution ?? "720p"),
           renderUid,
           ownerClerkUserId: ctx.user?.clerkUserId,
           obsAccessKey,

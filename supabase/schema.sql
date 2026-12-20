@@ -462,3 +462,36 @@ create policy "Service role manages site tutorials"
 
 grant all privileges on table public.site_tutorials to postgres, service_role;
 grant select on table public.site_tutorials to anon, authenticated;
+
+
+-- ----------------------------------------------------------------------------
+-- 14. Global Studio Defaults / Site Settings (Admin Editable)
+-- ----------------------------------------------------------------------------
+create table if not exists public.site_settings (
+  key text primary key,
+  value jsonb not null default '{}'::jsonb,
+  updated_at timestamptz not null default now()
+);
+
+drop trigger if exists trg_site_settings_updated_at on public.site_settings;
+create trigger trg_site_settings_updated_at
+before update on public.site_settings
+for each row execute function public.set_updated_at();
+
+alter table public.site_settings enable row level security;
+
+drop policy if exists "Anyone can view site settings" on public.site_settings;
+create policy "Anyone can view site settings"
+  on public.site_settings for select
+  to anon, authenticated
+  using (true);
+
+drop policy if exists "Service role manages site settings" on public.site_settings;
+create policy "Service role manages site settings"
+  on public.site_settings for all
+  to service_role
+  using (true)
+  with check (true);
+
+grant all privileges on table public.site_settings to postgres, service_role;
+grant select on table public.site_settings to anon, authenticated;

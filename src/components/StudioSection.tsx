@@ -23,8 +23,11 @@ import {
   Trash2,
   Volume2,
   VolumeX,
+  Globe,
+  RotateCcw,
 } from "lucide-react";
 import type { DashboardCreditsSummary } from "@/app/api/dashboard/credits/route";
+import type { StudioDefaults } from "@/lib/studio-defaults";
 import {
   ImageUploadField,
   type UploadedImageValue,
@@ -66,6 +69,9 @@ type OutputMode = "subject_and_bg" | "subject_only" | "background_only";
 
 interface StudioSectionProps {
   demoMode: boolean;
+  setDemoMode?: (val: boolean) => void;
+  globalDefaults?: StudioDefaults;
+  onGlobalDefaultsSaved?: (next: StudioDefaults) => void;
   isAdmin: boolean;
   userId?: string | null;
   customToken: string;
@@ -121,6 +127,9 @@ function redactDataUrisForDisplay(obj: unknown): unknown {
 
 export function StudioSection({
   demoMode,
+  setDemoMode,
+  globalDefaults,
+  onGlobalDefaultsSaved,
   isAdmin,
   userId = null,
   customToken,
@@ -131,14 +140,100 @@ export function StudioSection({
   const [mobilePane, setMobilePane] = useState<"configure" | "preview">("configure");
 
   // Vidu S3-Editing state (default camera -> subject &/or background image)
-  const [model, setModel] = useState<"vidu-s3" | "vidu-s2">("vidu-s3");
+  const [model, setModel] = useState<"vidu-s3" | "vidu-s2">(
+    globalDefaults?.model ?? "vidu-s3"
+  );
   const [outputMode, setOutputMode] = useState<OutputMode>("subject_and_bg");
   const [editType, setEditType] = useState("subject_replacement");
   const [prompt, setPrompt] = useState(DEFAULT_PROMPTS.subject_and_bg);
   const [targetImage, setTargetImage] = useState<UploadedImageValue | null>(null);
   const [backgroundImage, setBackgroundImage] =
     useState<UploadedImageValue | null>(null);
-  const [resolution, setResolution] = useState("720p");
+  const [resolution, setResolution] = useState<string>(
+    globalDefaults?.resolution ?? "720p"
+  );
+  const [savingGlobalDefaults, setSavingGlobalDefaults] = useState(false);
+  const [globalDefaultsNotice, setGlobalDefaultsNotice] = useState<{
+    ok: boolean;
+    message: string;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!globalDefaults) return;
+    setModel(globalDefaults.model);
+    setResolution(globalDefaults.resolution);
+  }, [globalDefaults]);
+
+  const hasUnsavedGlobalDefaults = Boolean(
+    isAdmin &&
+      globalDefaults &&
+      (model !== globalDefaults.model ||
+        resolution !== globalDefaults.resolution ||
+        demoMode !== globalDefaults.demoMode)
+  );
+
+  const handleModelChange = (nextModel: "vidu-s3" | "vidu-s2") => {
+    setModel(nextModel);
+    if (
+      nextModel === "vidu-s3" &&
+      (resolution === "480p" || resolution === "540p")
+    ) {
+      setResolution("720p");
+    }
+  };
+
+  const handleSaveGlobalDefaults = async (resetToFactory = false) => {
+    if (!isAdmin) return;
+    setSavingGlobalDefaults(true);
+    setGlobalDefaultsNotice(null);
+    try {
+      const res = await authFetch("/api/studio-defaults", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(
+          resetToFactory
+            ? { reset: true }
+            : {
+                model,
+                resolution,
+                demoMode,
+              }
+        ),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.defaults) {
+        setGlobalDefaultsNotice({
+          ok: false,
+          message:
+            typeof data?.error === "string"
+              ? data.error
+              : "Could not save global studio defaults.",
+        });
+        return;
+      }
+      const saved = data.defaults as StudioDefaults;
+      setModel(saved.model);
+      setResolution(saved.resolution);
+      setDemoMode?.(Boolean(saved.demoMode));
+      onGlobalDefaultsSaved?.(saved);
+      setGlobalDefaultsNotice({
+        ok: true,
+        message:
+          typeof data?.warning === "string"
+            ? data.warning
+            : `Default saved for all users: ${saved.model} • ${saved.resolution} • ${
+                saved.demoMode ? "DEMO" : "LIVE"
+              }`,
+      });
+    } catch {
+      setGlobalDefaultsNotice({
+        ok: false,
+        message: "Network error saving global studio defaults.",
+      });
+    } finally {
+      setSavingGlobalDefaults(false);
+    }
+  };
 
   const [cameraState, setCameraState] = useState<CameraStreamState>({
     active: false,
@@ -1205,14 +1300,16 @@ export function StudioSection({
 
           {isAdmin && showAdminStreamControls && (
             <>
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                 <div>
                   <label className="mb-1 block text-xs font-medium text-zinc-300">
                     Model
                   </label>
                   <select
                     value={model}
-                    onChange={(e) => setModel(e.target.value as "vidu-s3" | "vidu-s2")}
+                    onChange={(e) =>
+                      handleModelChange(e.target.value as "vidu-s3" | "vidu-s2")
+                    }
                     className="w-full rounded-xl border border-white/10 bg-zinc-950 px-3 py-2.5 text-sm text-white focus:border-amber-500/60 focus:outline-none"
                   >
                     <option value="vidu-s3">vidu-s3 (Recommended)</option>
@@ -1229,11 +1326,82 @@ export function StudioSection({
                     onChange={(e) => setResolution(e.target.value)}
                     className="w-full rounded-xl border border-white/10 bg-zinc-950 px-3 py-2.5 text-sm text-white focus:border-amber-500/60 focus:outline-none"
                   >
-                    <option value="540p">540p</option>
+                    {model === "vidu-s2" && <option value="540p">540p</option>}
                     <option value="720p">720p</option>
                     <option value="1080p">1080p</option>
                   </select>
                 </div>
+
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-zinc-300">
+                    Stream Mode
+                  </label>
+                  <select
+                    value={demoMode ? "demo" : "live"}
+                    onChange={(e) => setDemoMode?.(e.target.value === "demo")}
+                    className="w-full rounded-xl border border-white/10 bg-zinc-950 px-3 py-2.5 text-sm text-white focus:border-amber-500/60 focus:outline-none"
+                  >
+                    <option value="live">LIVE</option>
+                    <option value="demo">DEMO</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="rounded-xl border border-amber-500/25 bg-amber-500/5 p-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <p className="flex items-center gap-1.5 text-xs font-semibold text-amber-200">
+                      <Globe className="h-3.5 w-3.5 text-amber-400" />
+                      Global Default for All Users
+                    </p>
+                    <p className="mt-0.5 text-[11px] text-zinc-400">
+                      Active global default:{" "}
+                      <span className="font-mono text-zinc-200">
+                        {globalDefaults?.model ?? "vidu-s3"} •{" "}
+                        {globalDefaults?.resolution ?? "720p"} •{" "}
+                        {(globalDefaults?.demoMode ?? demoMode) ? "DEMO" : "LIVE"}
+                      </span>
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={savingGlobalDefaults}
+                      onClick={() => void handleSaveGlobalDefaults(true)}
+                      title="Reset global defaults"
+                      className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-white/5 px-2.5 py-1.5 text-[11px] font-medium text-zinc-300 transition hover:bg-white/10 disabled:opacity-50"
+                    >
+                      <RotateCcw className="h-3 w-3" />
+                      Reset
+                    </button>
+                    <button
+                      type="button"
+                      disabled={savingGlobalDefaults}
+                      onClick={() => void handleSaveGlobalDefaults(false)}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-amber-500 px-3 py-1.5 text-[11px] font-semibold text-zinc-950 transition hover:brightness-105 disabled:opacity-60"
+                    >
+                      {savingGlobalDefaults ? (
+                        <Loader2 className="h-3 w-3 animate-spin" />
+                      ) : (
+                        <Check className="h-3 w-3" />
+                      )}
+                      {hasUnsavedGlobalDefaults
+                        ? "Save as Default for All Users"
+                        : "Saved as Default"}
+                    </button>
+                  </div>
+                </div>
+                {globalDefaultsNotice && (
+                  <p
+                    className={`mt-2 text-[11px] ${
+                      globalDefaultsNotice.ok
+                        ? "text-emerald-300"
+                        : "text-rose-300"
+                    }`}
+                  >
+                    {globalDefaultsNotice.message}
+                  </p>
+                )}
               </div>
 
               {model === "vidu-s2" && (
@@ -1568,25 +1736,74 @@ export function StudioSection({
                   </span>
                 )}
                 {isAdmin && (
-                  <span className="rounded-md bg-white/5 px-2 py-0.5 text-zinc-300">
-                    {resolution}
-                  </span>
+                  <select
+                    aria-label="Default stream resolution"
+                    title="Change stream resolution (click Set Default to apply for all users)"
+                    value={resolution}
+                    onChange={(e) => setResolution(e.target.value)}
+                    className="cursor-pointer rounded-md border border-white/10 bg-zinc-900 px-2 py-0.5 font-mono text-[11px] text-zinc-200 transition hover:border-amber-500/40 focus:outline-none"
+                  >
+                    {model === "vidu-s2" && <option value="540p">540p</option>}
+                    <option value="720p">720p</option>
+                    <option value="1080p">1080p</option>
+                  </select>
                 )}
                 {isAdmin && (
-                  <span
-                    className={`rounded-md px-2 py-0.5 ${
+                  <button
+                    type="button"
+                    onClick={() => setDemoMode?.(!demoMode)}
+                    title="Click to switch between LIVE and DEMO mode"
+                    className={`cursor-pointer rounded-md px-2 py-0.5 transition hover:brightness-110 ${
                       demoMode
-                        ? "bg-amber-500/15 text-amber-300"
-                        : "bg-emerald-500/15 text-emerald-300"
+                        ? "bg-amber-500/15 text-amber-300 ring-1 ring-amber-500/30"
+                        : "bg-emerald-500/15 text-emerald-300 ring-1 ring-emerald-500/30"
                     }`}
                   >
                     {demoMode ? "DEMO" : "LIVE"}
-                  </span>
+                  </button>
+                )}
+                {isAdmin && (
+                  <button
+                    type="button"
+                    disabled={savingGlobalDefaults}
+                    onClick={() => void handleSaveGlobalDefaults(false)}
+                    title="Apply current resolution, model & LIVE/DEMO mode as the global default for all users"
+                    className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-sans text-[10px] font-semibold transition disabled:opacity-60 ${
+                      hasUnsavedGlobalDefaults
+                        ? "bg-amber-500 text-zinc-950 hover:brightness-105"
+                        : "border border-white/10 bg-white/5 text-zinc-300 hover:border-amber-500/40 hover:text-amber-300"
+                    }`}
+                  >
+                    {savingGlobalDefaults ? (
+                      <Loader2 className="h-2.5 w-2.5 animate-spin" />
+                    ) : (
+                      <Globe className="h-2.5 w-2.5" />
+                    )}
+                    {hasUnsavedGlobalDefaults ? "Set Default" : "Default"}
+                  </button>
                 )}
               </div>
             </div>
 
             <div className="space-y-3 bg-zinc-950 p-4">
+              {isAdmin && globalDefaultsNotice && (
+                <div
+                  className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-2 text-[11px] ${
+                    globalDefaultsNotice.ok
+                      ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
+                      : "border-rose-500/30 bg-rose-500/10 text-rose-300"
+                  }`}
+                >
+                  <span>{globalDefaultsNotice.message}</span>
+                  <button
+                    type="button"
+                    onClick={() => setGlobalDefaultsNotice(null)}
+                    className="text-zinc-400 hover:text-white"
+                  >
+                    Dismiss
+                  </button>
+                </div>
+              )}
               <div className="grid gap-3 sm:grid-cols-2">
                 {/* Source Default Camera Feed */}
                 <div className="relative overflow-hidden rounded-xl border border-white/10 bg-[#0d0e13]">

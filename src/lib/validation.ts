@@ -8,7 +8,7 @@ export const ALLOWED_IMAGE_MIME_TYPES = [
 ] as const;
 
 export const ALLOWED_MODELS = ["vidu-s3", "vidu-s2"] as const;
-export const ALLOWED_RESOLUTIONS = ["480p", "720p", "1080p"] as const;
+export const ALLOWED_RESOLUTIONS = ["480p", "540p", "720p", "1080p"] as const;
 export const ALLOWED_OUTPUT_MODES = [
   "subject_and_bg",
   "subject_only",
