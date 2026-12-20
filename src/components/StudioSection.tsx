@@ -62,11 +62,35 @@ interface SavedStudioPreset {
   savedAt: string;
 }
 
-const PRESETS_STORAGE_KEY = "goldstream:studio-presets:v1";
+interface CloudSavedAsset {
+  id: string;
+  assetType: "subject" | "background";
+  signedUrl: string;
+  width?: number | null;
+  height?: number | null;
+  sizeBytes?: number | null;
+  createdAt: string;
+}
+
+interface LocalSavedImageAsset {
+  id: string;
+  assetType: "subject" | "background";
+  image: UploadedImageValue;
+  savedAt: string;
+}
+
+function getPresetsStorageKey(userId?: string | null): string | null {
+  return userId ? `goldstream:studio-presets:${userId}` : null;
+}
+
+function getAssetsStorageKey(userId?: string | null): string | null {
+  return userId ? `goldstream:saved-assets:${userId}` : null;
+}
 
 interface StudioSectionProps {
   demoMode: boolean;
   isAdmin: boolean;
+  userId?: string | null;
   customToken: string;
   customHost: string;
   onCreditsChange?: (balance: number) => void;
@@ -121,6 +145,7 @@ function redactDataUrisForDisplay(obj: unknown): unknown {
 export function StudioSection({
   demoMode,
   isAdmin,
+  userId = null,
   customToken,
   customHost,
   onCreditsChange,
@@ -187,6 +212,12 @@ export function StudioSection({
   const [outputAudioMuted, setOutputAudioMuted] = useState(false);
   const [likenessConsent, setLikenessConsent] = useState(false);
   const [savedPresets, setSavedPresets] = useState<SavedStudioPreset[]>([]);
+  const [localSavedAssets, setLocalSavedAssets] = useState<
+    LocalSavedImageAsset[]
+  >([]);
+  const [cloudSavedAssets, setCloudSavedAssets] = useState<CloudSavedAsset[]>(
+    []
+  );
   const sessionStartedAtRef = useRef<number | null>(null);
   const maxSessionSecondsRef = useRef<number | null>(null);
   const sessionFinalizedRef = useRef(false);
@@ -205,15 +236,56 @@ export function StudioSection({
     }
   };
 
+  const loadCloudAssets = async () => {
+    if (!userId) {
+      setCloudSavedAssets([]);
+      return;
+    }
+    try {
+      const res = await authFetch("/api/storage/upload", { cache: "no-store" });
+      if (res.ok) {
+        const data = (await res.json()) as { assets?: CloudSavedAsset[] };
+        if (Array.isArray(data.assets)) {
+          setCloudSavedAssets(data.assets);
+        }
+      }
+    } catch {
+      // Non-blocking fallback to user-scoped local presets
+    }
+  };
+
   useEffect(() => {
     if (typeof window !== "undefined") {
       setOriginUrl(window.location.origin);
       try {
-        const raw = window.localStorage.getItem(PRESETS_STORAGE_KEY);
-        if (raw) {
-          const parsed = JSON.parse(raw) as SavedStudioPreset[];
-          if (Array.isArray(parsed)) setSavedPresets(parsed.slice(0, 6));
+        const presetsKey = getPresetsStorageKey(userId);
+        if (presetsKey) {
+          const raw = window.localStorage.getItem(presetsKey);
+          if (raw) {
+            const parsed = JSON.parse(raw) as SavedStudioPreset[];
+            if (Array.isArray(parsed)) setSavedPresets(parsed.slice(0, 6));
+          } else {
+            setSavedPresets([]);
+          }
+        } else {
+          setSavedPresets([]);
         }
+
+        const assetsKey = getAssetsStorageKey(userId);
+        if (assetsKey) {
+          const rawAssets = window.localStorage.getItem(assetsKey);
+          if (rawAssets) {
+            const parsedAssets = JSON.parse(rawAssets) as LocalSavedImageAsset[];
+            if (Array.isArray(parsedAssets)) {
+              setLocalSavedAssets(parsedAssets.slice(0, 8));
+            }
+          } else {
+            setLocalSavedAssets([]);
+          }
+        } else {
+          setLocalSavedAssets([]);
+        }
+
         if (window.localStorage.getItem("goldstream:likeness-consent") === "1") {
           setLikenessConsent(true);
         }
@@ -222,18 +294,58 @@ export function StudioSection({
       }
     }
     void loadCreditsSummary();
-  }, []);
+    void loadCloudAssets();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [userId]);
 
   const persistPresets = (next: SavedStudioPreset[]) => {
     setSavedPresets(next);
+    const key = getPresetsStorageKey(userId);
+    if (!key) return;
     try {
-      window.localStorage.setItem(PRESETS_STORAGE_KEY, JSON.stringify(next));
+      window.localStorage.setItem(key, JSON.stringify(next));
     } catch {
       // Ignore quota exceeded on large base64 images
     }
   };
 
+  const persistLocalAsset = (
+    assetType: "subject" | "background",
+    image: UploadedImageValue
+  ) => {
+    const key = getAssetsStorageKey(userId);
+    if (!key) return;
+    setLocalSavedAssets((prev) => {
+      const deduped = prev.filter(
+        (item) =>
+          !(
+            item.assetType === assetType &&
+            item.image.dataUri === image.dataUri
+          )
+      );
+      const next: LocalSavedImageAsset[] = [
+        {
+          id: `local_${assetType}_${Date.now()}`,
+          assetType,
+          image,
+          savedAt: new Date().toISOString(),
+        },
+        ...deduped,
+      ].slice(0, 8);
+      try {
+        window.localStorage.setItem(key, JSON.stringify(next));
+      } catch {
+        // Ignore quota exceeded on large base64 images
+      }
+      return next;
+    });
+  };
+
   const handleSaveCurrentPreset = () => {
+    if (!userId) {
+      setValidationError("Sign in to save personal image & background presets.");
+      return;
+    }
     if (!targetImage && !backgroundImage) {
       setValidationError(
         "Upload a Target Image or Background Image before saving a preset."
@@ -263,8 +375,55 @@ export function StudioSection({
     setValidationError(null);
   };
 
+  const handleApplySavedSingleAsset = (
+    assetType: "subject" | "background",
+    image: UploadedImageValue
+  ) => {
+    if (assetType === "subject") {
+      setTargetImage(image);
+      if (outputMode === "background_only") {
+        handleOutputModeChange("subject_only");
+      }
+    } else {
+      setBackgroundImage(image);
+      if (outputMode === "subject_only") {
+        handleOutputModeChange("subject_and_bg");
+      }
+    }
+    setValidationError(null);
+  };
+
   const handleDeletePreset = (presetId: string) => {
     persistPresets(savedPresets.filter((p) => p.id !== presetId));
+  };
+
+  const handleDeleteSavedAsset = async (
+    id: string,
+    isCloud: boolean
+  ): Promise<void> => {
+    if (isCloud) {
+      setCloudSavedAssets((prev) => prev.filter((a) => a.id !== id));
+      try {
+        await authFetch(`/api/storage/upload?id=${encodeURIComponent(id)}`, {
+          method: "DELETE",
+        });
+      } catch {
+        // Non-fatal
+      }
+      return;
+    }
+    const key = getAssetsStorageKey(userId);
+    setLocalSavedAssets((prev) => {
+      const next = prev.filter((a) => a.id !== id);
+      if (key) {
+        try {
+          window.localStorage.setItem(key, JSON.stringify(next));
+        } catch {
+          // Ignore storage write errors
+        }
+      }
+      return next;
+    });
   };
 
   const handleToggleOutputAudio = () => {
@@ -436,7 +595,7 @@ export function StudioSection({
   ) => {
     if (!file) return;
     try {
-      await authFetch("/api/storage/upload", {
+      const res = await authFetch("/api/storage/upload", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -447,6 +606,9 @@ export function StudioSection({
           height: file.height,
         }),
       });
+      if (res.ok) {
+        void loadCloudAssets();
+      }
     } catch {
       // Non-blocking: Base64 dataUri still works if Supabase is not configured yet
     }
@@ -454,11 +616,17 @@ export function StudioSection({
 
   const handleTargetImageChange = (next: UploadedImageValue | null) => {
     setTargetImage(next);
+    if (next && userId) {
+      persistLocalAsset("subject", next);
+    }
     void syncSupabaseAsset("subject", next);
   };
 
   const handleBackgroundImageChange = (next: UploadedImageValue | null) => {
     setBackgroundImage(next);
+    if (next && userId) {
+      persistLocalAsset("background", next);
+    }
     void syncSupabaseAsset("background", next);
   };
 
@@ -1233,52 +1401,228 @@ export function StudioSection({
             </>
           )}
 
-          {/* Quick Saved Presets */}
-          <div className="rounded-xl border border-white/10 bg-zinc-950/70 p-3">
-            <div className="flex items-center justify-between gap-2">
-              <span className="flex items-center gap-1.5 text-[11px] font-semibold text-zinc-300">
-                <Bookmark className="h-3.5 w-3.5 text-amber-400" />
-                Saved Presets ({savedPresets.length}/6)
-              </span>
-              <button
-                type="button"
-                onClick={handleSaveCurrentPreset}
-                className="rounded-lg border border-amber-500/35 bg-amber-500/10 px-2.5 py-1 text-[11px] font-semibold text-amber-300 transition hover:bg-amber-500/20"
-              >
-                + Save Current
-              </button>
-            </div>
-            {savedPresets.length > 0 ? (
-              <div className="mt-2.5 flex flex-wrap gap-2">
-                {savedPresets.map((preset) => (
-                  <div
-                    key={preset.id}
-                    className="inline-flex items-center overflow-hidden rounded-lg border border-white/10 bg-zinc-900 text-[11px]"
-                  >
-                    <button
-                      type="button"
-                      onClick={() => handleApplyPreset(preset)}
-                      className="px-2.5 py-1 font-medium text-zinc-200 transition hover:bg-white/5 hover:text-amber-300"
-                    >
-                      {preset.label}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleDeletePreset(preset.id)}
-                      title="Remove preset"
-                      className="border-l border-white/10 px-1.5 py-1 text-zinc-500 transition hover:text-rose-300"
-                    >
-                      <Trash2 className="h-3 w-3" />
-                    </button>
+          {/* Highlighted Saved Images & Presets (Private to Signed-In User) */}
+          {userId && (
+            <div className="rounded-2xl border border-amber-500/40 bg-gradient-to-br from-amber-500/10 via-[#14151b] to-zinc-950 p-3.5 shadow-lg shadow-amber-500/5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <span className="flex h-6 w-6 items-center justify-center rounded-lg bg-amber-500/20 text-amber-300">
+                    <Bookmark className="h-3.5 w-3.5" />
+                  </span>
+                  <div>
+                    <p className="text-xs font-bold text-amber-200">
+                      Your Saved Images &amp; Presets
+                    </p>
+                    <p className="text-[10px] text-amber-200/70">
+                      Highlighted below &bull; only visible to your account
+                    </p>
                   </div>
-                ))}
+                </div>
+                <button
+                  type="button"
+                  onClick={handleSaveCurrentPreset}
+                  className="shrink-0 rounded-lg border border-amber-400/50 bg-amber-500/20 px-2.5 py-1 text-[11px] font-semibold text-amber-200 transition hover:bg-amber-500/30"
+                >
+                  + Save Preset
+                </button>
               </div>
-            ) : (
-              <p className="mt-1.5 text-[11px] text-zinc-500">
-                Save your character &amp; background combo for 1-click reuse.
-              </p>
-            )}
-          </div>
+
+              {(savedPresets.length > 0 ||
+                localSavedAssets.length > 0 ||
+                cloudSavedAssets.length > 0) ? (
+                <div className="mt-3 space-y-3">
+                  {/* Combo Presets */}
+                  {savedPresets.length > 0 && (
+                    <div className="space-y-1.5">
+                      <p className="text-[10px] font-semibold uppercase tracking-wider text-amber-300/90">
+                        Saved Combos ({savedPresets.length})
+                      </p>
+                      <div className="grid grid-cols-2 gap-2">
+                        {savedPresets.map((preset) => {
+                          const thumbUri =
+                            preset.targetImage?.dataUri ||
+                            preset.backgroundImage?.dataUri ||
+                            "";
+                          const isSelected =
+                            (preset.targetImage?.dataUri ?? null) ===
+                              (targetImage?.dataUri ?? null) &&
+                            (preset.backgroundImage?.dataUri ?? null) ===
+                              (backgroundImage?.dataUri ?? null) &&
+                            outputMode === preset.outputMode;
+                          return (
+                            <div
+                              key={preset.id}
+                              className={`group relative overflow-hidden rounded-xl border transition ${
+                                isSelected
+                                  ? "border-amber-400 bg-amber-500/20 ring-2 ring-amber-400/40"
+                                  : "border-amber-500/25 bg-zinc-900/90 hover:border-amber-400/60"
+                              }`}
+                            >
+                              <button
+                                type="button"
+                                onClick={() => handleApplyPreset(preset)}
+                                className="flex w-full items-center gap-2 p-2 text-left"
+                              >
+                                {thumbUri && (
+                                  // eslint-disable-next-line @next/next/no-img-element
+                                  <img
+                                    src={thumbUri}
+                                    alt={preset.label}
+                                    className="h-10 w-10 shrink-0 rounded-lg border border-white/10 object-cover"
+                                  />
+                                )}
+                                <div className="min-w-0 flex-1">
+                                  <p className="truncate text-[11px] font-semibold text-white">
+                                    {preset.label}
+                                  </p>
+                                  <div className="mt-0.5 flex items-center gap-1">
+                                    <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-[9px] font-bold uppercase text-amber-300">
+                                      {preset.outputMode === "subject_and_bg"
+                                        ? "Both"
+                                        : preset.outputMode === "subject_only"
+                                        ? "Image"
+                                        : "Background"}
+                                    </span>
+                                    {isSelected && (
+                                      <span className="rounded bg-emerald-500/20 px-1.5 py-0.5 text-[9px] font-bold text-emerald-300">
+                                        ACTIVE
+                                      </span>
+                                    )}
+                                  </div>
+                                </div>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleDeletePreset(preset.id)}
+                                title="Remove saved preset"
+                                className="absolute right-1.5 top-1.5 rounded bg-black/70 p-1 text-zinc-400 transition hover:text-rose-300"
+                              >
+                                <Trash2 className="h-3 w-3" />
+                              </button>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Individual Saved Images & Background Images */}
+                  {(localSavedAssets.length > 0 ||
+                    cloudSavedAssets.length > 0) && (
+                    <div className="space-y-1.5">
+                      <p className="text-[10px] font-semibold uppercase tracking-wider text-amber-300/90">
+                        Your Saved Image &amp; Background Gallery
+                      </p>
+                      <div className="grid grid-cols-3 gap-2">
+                        {[
+                          ...localSavedAssets.map((a) => ({
+                            id: a.id,
+                            isCloud: false,
+                            assetType: a.assetType,
+                            thumb: a.image.dataUri,
+                            label: a.image.fileName,
+                            imageValue: a.image,
+                          })),
+                          ...cloudSavedAssets.map((c) => ({
+                            id: c.id,
+                            isCloud: true,
+                            assetType: c.assetType,
+                            thumb: c.signedUrl,
+                            label:
+                              c.assetType === "background"
+                                ? "Cloud Background"
+                                : "Cloud Image",
+                            imageValue: {
+                              dataUri: c.signedUrl,
+                              fileName:
+                                c.assetType === "background"
+                                  ? "Cloud Background"
+                                  : "Cloud Image",
+                              width: c.width || 1280,
+                              height: c.height || 720,
+                              sizeLabel: "Saved Cloud",
+                            },
+                          })),
+                        ]
+                          .slice(0, 9)
+                          .map((item) => {
+                            const isSelected =
+                              item.assetType === "subject"
+                                ? targetImage?.dataUri === item.imageValue.dataUri
+                                : backgroundImage?.dataUri ===
+                                  item.imageValue.dataUri;
+                            return (
+                              <div
+                                key={item.id}
+                                className={`relative overflow-hidden rounded-xl border transition ${
+                                  isSelected
+                                    ? "border-amber-400 bg-amber-500/20 ring-2 ring-amber-400/50"
+                                    : "border-white/15 bg-zinc-900/90 hover:border-amber-400/60"
+                                }`}
+                              >
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    handleApplySavedSingleAsset(
+                                      item.assetType,
+                                      item.imageValue
+                                    )
+                                  }
+                                  className="block w-full text-left"
+                                >
+                                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                                  <img
+                                    src={item.thumb}
+                                    alt={item.label}
+                                    className="h-14 w-full object-cover"
+                                  />
+                                  <div className="flex items-center justify-between gap-1 px-1.5 py-1">
+                                    <span
+                                      className={`rounded px-1 py-0.5 text-[9px] font-bold uppercase ${
+                                        item.assetType === "background"
+                                          ? "bg-sky-500/20 text-sky-300"
+                                          : "bg-amber-500/20 text-amber-300"
+                                      }`}
+                                    >
+                                      {item.assetType === "background"
+                                        ? "BG"
+                                        : "IMG"}
+                                    </span>
+                                    {isSelected && (
+                                      <span className="text-[9px] font-bold text-emerald-300">
+                                        ACTIVE
+                                      </span>
+                                    )}
+                                  </div>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    void handleDeleteSavedAsset(
+                                      item.id,
+                                      item.isCloud
+                                    )
+                                  }
+                                  title="Delete saved image"
+                                  className="absolute right-1 top-1 rounded bg-black/75 p-0.5 text-zinc-300 transition hover:text-rose-300"
+                                >
+                                  <Trash2 className="h-2.5 w-2.5" />
+                                </button>
+                              </div>
+                            );
+                          })}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <p className="mt-2 text-[11px] text-zinc-400">
+                  Any target character or background image you upload will be
+                  highlighted here privately for 1-click reuse.
+                </p>
+              )}
+            </div>
+          )}
 
           {!demoMode && (
             <label className="flex cursor-pointer items-start gap-2.5 rounded-xl border border-white/10 bg-zinc-950/60 p-3 text-[11px] text-zinc-300">

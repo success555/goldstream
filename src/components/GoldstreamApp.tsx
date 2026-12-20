@@ -356,6 +356,7 @@ export function GoldstreamApp({
               <StudioSection
                 demoMode={demoMode}
                 isAdmin={effectiveAdmin}
+                userId={initialContext.user?.clerkUserId ?? null}
                 customToken={customToken}
                 customHost={customHost}
                 onCreditsChange={setCreditBalance}
