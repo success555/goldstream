@@ -50,42 +50,19 @@ import {
   registerActiveLiveId,
   unregisterActiveLiveId,
 } from "@/lib/clerk-client-auth";
+import {
+  clearLegacyPresetLocalStorage,
+  deleteUserAsset,
+  deleteUserPreset,
+  listUserSavedAssets,
+  listUserSavedPresets,
+  saveUserAsset,
+  saveUserPreset,
+  type LocalSavedImageRecord,
+  type SavedStudioPresetRecord,
+} from "@/lib/local-preset-store";
 
 type OutputMode = "subject_and_bg" | "subject_only" | "background_only";
-
-interface SavedStudioPreset {
-  id: string;
-  label: string;
-  outputMode: OutputMode;
-  targetImage: UploadedImageValue | null;
-  backgroundImage: UploadedImageValue | null;
-  savedAt: string;
-}
-
-interface CloudSavedAsset {
-  id: string;
-  assetType: "subject" | "background";
-  signedUrl: string;
-  width?: number | null;
-  height?: number | null;
-  sizeBytes?: number | null;
-  createdAt: string;
-}
-
-interface LocalSavedImageAsset {
-  id: string;
-  assetType: "subject" | "background";
-  image: UploadedImageValue;
-  savedAt: string;
-}
-
-function getPresetsStorageKey(userId?: string | null): string | null {
-  return userId ? `goldstream:studio-presets:${userId}` : null;
-}
-
-function getAssetsStorageKey(userId?: string | null): string | null {
-  return userId ? `goldstream:saved-assets:${userId}` : null;
-}
 
 interface StudioSectionProps {
   demoMode: boolean;
@@ -211,13 +188,10 @@ export function StudioSection({
   );
   const [outputAudioMuted, setOutputAudioMuted] = useState(false);
   const [likenessConsent, setLikenessConsent] = useState(false);
-  const [savedPresets, setSavedPresets] = useState<SavedStudioPreset[]>([]);
-  const [localSavedAssets, setLocalSavedAssets] = useState<
-    LocalSavedImageAsset[]
-  >([]);
-  const [cloudSavedAssets, setCloudSavedAssets] = useState<CloudSavedAsset[]>(
+  const [savedPresets, setSavedPresets] = useState<SavedStudioPresetRecord[]>(
     []
   );
+  const [savedAssets, setSavedAssets] = useState<LocalSavedImageRecord[]>([]);
   const sessionStartedAtRef = useRef<number | null>(null);
   const maxSessionSecondsRef = useRef<number | null>(null);
   const sessionFinalizedRef = useRef(false);
@@ -236,56 +210,12 @@ export function StudioSection({
     }
   };
 
-  const loadCloudAssets = async () => {
-    if (!userId) {
-      setCloudSavedAssets([]);
-      return;
-    }
-    try {
-      const res = await authFetch("/api/storage/upload", { cache: "no-store" });
-      if (res.ok) {
-        const data = (await res.json()) as { assets?: CloudSavedAsset[] };
-        if (Array.isArray(data.assets)) {
-          setCloudSavedAssets(data.assets);
-        }
-      }
-    } catch {
-      // Non-blocking fallback to user-scoped local presets
-    }
-  };
-
   useEffect(() => {
+    let cancelled = false;
     if (typeof window !== "undefined") {
       setOriginUrl(window.location.origin);
+      clearLegacyPresetLocalStorage(userId);
       try {
-        const presetsKey = getPresetsStorageKey(userId);
-        if (presetsKey) {
-          const raw = window.localStorage.getItem(presetsKey);
-          if (raw) {
-            const parsed = JSON.parse(raw) as SavedStudioPreset[];
-            if (Array.isArray(parsed)) setSavedPresets(parsed.slice(0, 6));
-          } else {
-            setSavedPresets([]);
-          }
-        } else {
-          setSavedPresets([]);
-        }
-
-        const assetsKey = getAssetsStorageKey(userId);
-        if (assetsKey) {
-          const rawAssets = window.localStorage.getItem(assetsKey);
-          if (rawAssets) {
-            const parsedAssets = JSON.parse(rawAssets) as LocalSavedImageAsset[];
-            if (Array.isArray(parsedAssets)) {
-              setLocalSavedAssets(parsedAssets.slice(0, 8));
-            }
-          } else {
-            setLocalSavedAssets([]);
-          }
-        } else {
-          setLocalSavedAssets([]);
-        }
-
         if (window.localStorage.getItem("goldstream:likeness-consent") === "1") {
           setLikenessConsent(true);
         }
@@ -293,55 +223,32 @@ export function StudioSection({
         // Ignore storage read failures
       }
     }
+
+    // Clear active workspace images when switching accounts or signing out
+    setTargetImage(null);
+    setBackgroundImage(null);
+    setSavedPresets([]);
+    setSavedAssets([]);
+
+    if (userId) {
+      void Promise.all([
+        listUserSavedPresets(userId),
+        listUserSavedAssets(userId),
+      ]).then(([presets, assets]) => {
+        if (cancelled) return;
+        setSavedPresets(presets);
+        setSavedAssets(assets);
+      });
+    }
+
     void loadCreditsSummary();
-    void loadCloudAssets();
+    return () => {
+      cancelled = true;
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [userId]);
 
-  const persistPresets = (next: SavedStudioPreset[]) => {
-    setSavedPresets(next);
-    const key = getPresetsStorageKey(userId);
-    if (!key) return;
-    try {
-      window.localStorage.setItem(key, JSON.stringify(next));
-    } catch {
-      // Ignore quota exceeded on large base64 images
-    }
-  };
-
-  const persistLocalAsset = (
-    assetType: "subject" | "background",
-    image: UploadedImageValue
-  ) => {
-    const key = getAssetsStorageKey(userId);
-    if (!key) return;
-    setLocalSavedAssets((prev) => {
-      const deduped = prev.filter(
-        (item) =>
-          !(
-            item.assetType === assetType &&
-            item.image.dataUri === image.dataUri
-          )
-      );
-      const next: LocalSavedImageAsset[] = [
-        {
-          id: `local_${assetType}_${Date.now()}`,
-          assetType,
-          image,
-          savedAt: new Date().toISOString(),
-        },
-        ...deduped,
-      ].slice(0, 8);
-      try {
-        window.localStorage.setItem(key, JSON.stringify(next));
-      } catch {
-        // Ignore quota exceeded on large base64 images
-      }
-      return next;
-    });
-  };
-
-  const handleSaveCurrentPreset = () => {
+  const handleSaveCurrentPreset = async () => {
     if (!userId) {
       setValidationError("Sign in to save personal image & background presets.");
       return;
@@ -356,19 +263,19 @@ export function StudioSection({
       targetImage?.fileName?.replace(/\.[^.]+$/, "") ||
       backgroundImage?.fileName?.replace(/\.[^.]+$/, "") ||
       "Preset";
-    const nextPreset: SavedStudioPreset = {
-      id: `preset_${Date.now()}`,
+    const updated = await saveUserPreset(userId, {
+      id: `preset_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
       label: labelBase.slice(0, 28),
       outputMode,
       targetImage,
       backgroundImage,
       savedAt: new Date().toISOString(),
-    };
-    persistPresets([nextPreset, ...savedPresets].slice(0, 6));
+    });
+    setSavedPresets(updated);
     setValidationError(null);
   };
 
-  const handleApplyPreset = (preset: SavedStudioPreset) => {
+  const handleApplyPreset = (preset: SavedStudioPresetRecord) => {
     handleOutputModeChange(preset.outputMode);
     setTargetImage(preset.targetImage);
     setBackgroundImage(preset.backgroundImage);
@@ -393,37 +300,16 @@ export function StudioSection({
     setValidationError(null);
   };
 
-  const handleDeletePreset = (presetId: string) => {
-    persistPresets(savedPresets.filter((p) => p.id !== presetId));
+  const handleDeletePreset = async (presetId: string) => {
+    if (!userId) return;
+    setSavedPresets((prev) => prev.filter((p) => p.id !== presetId));
+    await deleteUserPreset(userId, presetId);
   };
 
-  const handleDeleteSavedAsset = async (
-    id: string,
-    isCloud: boolean
-  ): Promise<void> => {
-    if (isCloud) {
-      setCloudSavedAssets((prev) => prev.filter((a) => a.id !== id));
-      try {
-        await authFetch(`/api/storage/upload?id=${encodeURIComponent(id)}`, {
-          method: "DELETE",
-        });
-      } catch {
-        // Non-fatal
-      }
-      return;
-    }
-    const key = getAssetsStorageKey(userId);
-    setLocalSavedAssets((prev) => {
-      const next = prev.filter((a) => a.id !== id);
-      if (key) {
-        try {
-          window.localStorage.setItem(key, JSON.stringify(next));
-        } catch {
-          // Ignore storage write errors
-        }
-      }
-      return next;
-    });
+  const handleDeleteSavedAsset = async (id: string): Promise<void> => {
+    if (!userId) return;
+    setSavedAssets((prev) => prev.filter((a) => a.id !== id));
+    await deleteUserAsset(userId, id);
   };
 
   const handleToggleOutputAudio = () => {
@@ -448,6 +334,10 @@ export function StudioSection({
   useEffect(() => {
     const endActiveSessions = () => {
       stopSessionRef.current();
+      setTargetImage(null);
+      setBackgroundImage(null);
+      setSavedPresets([]);
+      setSavedAssets([]);
     };
     const onPageHide = () => {
       const liveId = activeLiveIdRef.current;
@@ -589,45 +479,22 @@ export function StudioSection({
     };
   }, [sessionActive, remoteOutputActive, editingSession?.liveId]);
 
-  const syncSupabaseAsset = async (
-    assetType: "subject" | "background",
-    file: UploadedImageValue | null
-  ) => {
-    if (!file) return;
-    try {
-      const res = await authFetch("/api/storage/upload", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          assetType,
-          dataUri: file.dataUri,
-          fileName: file.fileName,
-          width: file.width,
-          height: file.height,
-        }),
-      });
-      if (res.ok) {
-        void loadCloudAssets();
-      }
-    } catch {
-      // Non-blocking: Base64 dataUri still works if Supabase is not configured yet
-    }
-  };
-
   const handleTargetImageChange = (next: UploadedImageValue | null) => {
     setTargetImage(next);
     if (next && userId) {
-      persistLocalAsset("subject", next);
+      void saveUserAsset(userId, "subject", next).then((updated) => {
+        if (updated.length > 0) setSavedAssets(updated);
+      });
     }
-    void syncSupabaseAsset("subject", next);
   };
 
   const handleBackgroundImageChange = (next: UploadedImageValue | null) => {
     setBackgroundImage(next);
     if (next && userId) {
-      persistLocalAsset("background", next);
+      void saveUserAsset(userId, "background", next).then((updated) => {
+        if (updated.length > 0) setSavedAssets(updated);
+      });
     }
-    void syncSupabaseAsset("background", next);
   };
 
   const appendWsLog = (entry: string) => {
@@ -1427,9 +1294,7 @@ export function StudioSection({
                 </button>
               </div>
 
-              {(savedPresets.length > 0 ||
-                localSavedAssets.length > 0 ||
-                cloudSavedAssets.length > 0) ? (
+              {(savedPresets.length > 0 || savedAssets.length > 0) ? (
                 <div className="mt-3 space-y-3">
                   {/* Combo Presets */}
                   {savedPresets.length > 0 && (
@@ -1493,7 +1358,7 @@ export function StudioSection({
                               </button>
                               <button
                                 type="button"
-                                onClick={() => handleDeletePreset(preset.id)}
+                                onClick={() => void handleDeletePreset(preset.id)}
                                 title="Remove saved preset"
                                 className="absolute right-1.5 top-1.5 rounded bg-black/70 p-1 text-zinc-400 transition hover:text-rose-300"
                               >
@@ -1507,110 +1372,74 @@ export function StudioSection({
                   )}
 
                   {/* Individual Saved Images & Background Images */}
-                  {(localSavedAssets.length > 0 ||
-                    cloudSavedAssets.length > 0) && (
+                  {savedAssets.length > 0 && (
                     <div className="space-y-1.5">
                       <p className="text-[10px] font-semibold uppercase tracking-wider text-amber-300/90">
                         Your Saved Image &amp; Background Gallery
                       </p>
                       <div className="grid grid-cols-3 gap-2">
-                        {[
-                          ...localSavedAssets.map((a) => ({
-                            id: a.id,
-                            isCloud: false,
-                            assetType: a.assetType,
-                            thumb: a.image.dataUri,
-                            label: a.image.fileName,
-                            imageValue: a.image,
-                          })),
-                          ...cloudSavedAssets.map((c) => ({
-                            id: c.id,
-                            isCloud: true,
-                            assetType: c.assetType,
-                            thumb: c.signedUrl,
-                            label:
-                              c.assetType === "background"
-                                ? "Cloud Background"
-                                : "Cloud Image",
-                            imageValue: {
-                              dataUri: c.signedUrl,
-                              fileName:
-                                c.assetType === "background"
-                                  ? "Cloud Background"
-                                  : "Cloud Image",
-                              width: c.width || 1280,
-                              height: c.height || 720,
-                              sizeLabel: "Saved Cloud",
-                            },
-                          })),
-                        ]
-                          .slice(0, 9)
-                          .map((item) => {
-                            const isSelected =
-                              item.assetType === "subject"
-                                ? targetImage?.dataUri === item.imageValue.dataUri
-                                : backgroundImage?.dataUri ===
-                                  item.imageValue.dataUri;
-                            return (
-                              <div
-                                key={item.id}
-                                className={`relative overflow-hidden rounded-xl border transition ${
-                                  isSelected
-                                    ? "border-amber-400 bg-amber-500/20 ring-2 ring-amber-400/50"
-                                    : "border-white/15 bg-zinc-900/90 hover:border-amber-400/60"
-                                }`}
+                        {savedAssets.slice(0, 9).map((item) => {
+                          const isSelected =
+                            item.assetType === "subject"
+                              ? targetImage?.dataUri === item.image.dataUri
+                              : backgroundImage?.dataUri === item.image.dataUri;
+                          return (
+                            <div
+                              key={item.id}
+                              className={`relative overflow-hidden rounded-xl border transition ${
+                                isSelected
+                                  ? "border-amber-400 bg-amber-500/20 ring-2 ring-amber-400/50"
+                                  : "border-white/15 bg-zinc-900/90 hover:border-amber-400/60"
+                              }`}
+                            >
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleApplySavedSingleAsset(
+                                    item.assetType,
+                                    item.image
+                                  )
+                                }
+                                className="block w-full text-left"
                               >
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    handleApplySavedSingleAsset(
-                                      item.assetType,
-                                      item.imageValue
-                                    )
-                                  }
-                                  className="block w-full text-left"
-                                >
-                                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                                  <img
-                                    src={item.thumb}
-                                    alt={item.label}
-                                    className="h-14 w-full object-cover"
-                                  />
-                                  <div className="flex items-center justify-between gap-1 px-1.5 py-1">
-                                    <span
-                                      className={`rounded px-1 py-0.5 text-[9px] font-bold uppercase ${
-                                        item.assetType === "background"
-                                          ? "bg-sky-500/20 text-sky-300"
-                                          : "bg-amber-500/20 text-amber-300"
-                                      }`}
-                                    >
-                                      {item.assetType === "background"
-                                        ? "BG"
-                                        : "IMG"}
+                                {/* eslint-disable-next-line @next/next/no-img-element */}
+                                <img
+                                  src={item.image.dataUri}
+                                  alt={item.image.fileName}
+                                  className="h-14 w-full object-cover"
+                                />
+                                <div className="flex items-center justify-between gap-1 px-1.5 py-1">
+                                  <span
+                                    className={`rounded px-1 py-0.5 text-[9px] font-bold uppercase ${
+                                      item.assetType === "background"
+                                        ? "bg-sky-500/20 text-sky-300"
+                                        : "bg-amber-500/20 text-amber-300"
+                                    }`}
+                                  >
+                                    {item.assetType === "background"
+                                      ? "BG"
+                                      : "IMG"}
+                                  </span>
+                                  {isSelected && (
+                                    <span className="text-[9px] font-bold text-emerald-300">
+                                      ACTIVE
                                     </span>
-                                    {isSelected && (
-                                      <span className="text-[9px] font-bold text-emerald-300">
-                                        ACTIVE
-                                      </span>
-                                    )}
-                                  </div>
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    void handleDeleteSavedAsset(
-                                      item.id,
-                                      item.isCloud
-                                    )
-                                  }
-                                  title="Delete saved image"
-                                  className="absolute right-1 top-1 rounded bg-black/75 p-0.5 text-zinc-300 transition hover:text-rose-300"
-                                >
-                                  <Trash2 className="h-2.5 w-2.5" />
-                                </button>
-                              </div>
-                            );
-                          })}
+                                  )}
+                                </div>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  void handleDeleteSavedAsset(item.id)
+                                }
+                                title="Delete saved image"
+                                className="absolute right-1 top-1 rounded bg-black/75 p-0.5 text-zinc-300 transition hover:text-rose-300"
+                              >
+                                <Trash2 className="h-2.5 w-2.5" />
+                              </button>
+                            </div>
+                          );
+                        })}
                       </div>
                     </div>
                   )}
