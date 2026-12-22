@@ -3,6 +3,7 @@
 import React from "react";
 import Link from "next/link";
 import { UserButton } from "@clerk/nextjs";
+import { PwaInstallButton } from "@/components/PwaManager";
 import {
   Sparkles,
   BookOpen,
@@ -149,6 +150,7 @@ export function Navbar({
 
           {/* Right Action Controls */}
           <div className="flex items-center gap-1.5 sm:gap-2">
+            <PwaInstallButton />
             {realIsAdmin && signedIn && (
               <button
                 type="button"
