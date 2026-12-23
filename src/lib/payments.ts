@@ -340,3 +340,86 @@ export async function getAdminPaymentHistory(options: {
     ...(warning ? { warning } : {}),
   };
 }
+
+export async function getUserPaymentHistory(options: {
+  clerkUserId: string;
+  profileId?: string | null;
+  limit?: number;
+}): Promise<{
+  transactions: PaymentTransactionRecord[];
+  source: "supabase" | "clerk_fallback";
+}> {
+  const limit = Math.min(100, Math.max(1, options.limit ?? 50));
+
+  if (isSupabaseConfigured()) {
+    try {
+      const supabase = getSupabaseAdmin();
+      if (supabase) {
+        const queries = [
+          supabase
+            .from("payment_transactions")
+            .select("*")
+            .eq("clerk_user_id", options.clerkUserId)
+            .order("created_at", { ascending: false })
+            .limit(limit),
+        ];
+        if (options.profileId) {
+          queries.push(
+            supabase
+              .from("payment_transactions")
+              .select("*")
+              .eq("user_id", options.profileId)
+              .order("created_at", { ascending: false })
+              .limit(limit)
+          );
+        }
+
+        const results = await Promise.all(queries);
+        const anySucceeded = results.some((r) => !r.error && Array.isArray(r.data));
+
+        if (anySucceeded) {
+          const deduped = new Map<string, PaymentTransactionRecord>();
+          for (const res of results) {
+            if (res.error || !Array.isArray(res.data)) continue;
+            for (const row of res.data) {
+              const rec: PaymentTransactionRecord = {
+                id: String(row.id),
+                userId: row.user_id ? String(row.user_id) : null,
+                clerkUserId: row.clerk_user_id ? String(row.clerk_user_id) : null,
+                userEmail: row.user_email ? String(row.user_email) : null,
+                planId: String(row.plan_id || "standard"),
+                amountCents: Number(row.amount_cents ?? 0) || 0,
+                currency: String(row.currency || "USD"),
+                credits: Number(row.credits ?? 0) || 0,
+                status: (row.status as PaymentStatus) || "pending",
+                eventType: String(row.event_type || ""),
+                externalPaymentId: row.external_payment_id
+                  ? String(row.external_payment_id)
+                  : null,
+                failureReason: row.failure_reason
+                  ? String(row.failure_reason)
+                  : null,
+                createdAt: String(row.created_at),
+                updatedAt: String(row.updated_at || row.created_at),
+              };
+              deduped.set(rec.externalPaymentId || rec.id, rec);
+            }
+          }
+          const rows = Array.from(deduped.values())
+            .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+            .slice(0, limit);
+          return { transactions: rows, source: "supabase" };
+        }
+      }
+    } catch {
+      // Fall back to Clerk fallback cache
+    }
+  }
+
+  const allFallback = await readFallbackFromClerkAdmin();
+  const mine = allFallback
+    .filter((item) => item.clerkUserId === options.clerkUserId)
+    .slice(0, limit);
+
+  return { transactions: mine, source: "clerk_fallback" };
+}

@@ -80,6 +80,7 @@ interface StudioSectionProps {
   onCreditsChange?: (balance: number) => void;
   onOpenTutorial?: () => void;
   onOpenReferrals?: () => void;
+  onOpenHistory?: () => void;
 }
 
 interface ProxyResult {
@@ -139,6 +140,7 @@ export function StudioSection({
   onCreditsChange,
   onOpenTutorial,
   onOpenReferrals,
+  onOpenHistory,
 }: StudioSectionProps) {
   const [mobilePane, setMobilePane] = useState<"configure" | "preview">("configure");
 
@@ -1194,7 +1196,11 @@ export function StudioSection({
           )}
         </div>
 
-        <div className="rounded-2xl border border-white/10 bg-[#111216] p-4">
+        <button
+          type="button"
+          onClick={() => onOpenHistory?.()}
+          className="rounded-2xl border border-white/10 bg-[#111216] p-4 text-left transition hover:border-amber-500/35"
+        >
           <div className="flex items-center justify-between">
             <span className="text-xs font-medium text-zinc-400">
               Credits Used (All Time)
@@ -1205,11 +1211,16 @@ export function StudioSection({
             {(creditsSummary?.creditsUsedAllTime ?? 0).toLocaleString()}
           </p>
           <p className="mt-1 text-[11px] text-zinc-400">
-            ~{((creditsSummary?.creditsUsedAllTime ?? 0) / 60).toFixed(1)} mins total streamed
+            ~{((creditsSummary?.creditsUsedAllTime ?? 0) / 60).toFixed(1)} mins streamed &bull;{" "}
+            <span className="text-amber-300">View history &rarr;</span>
           </p>
-        </div>
+        </button>
 
-        <div className="rounded-2xl border border-white/10 bg-[#111216] p-4">
+        <button
+          type="button"
+          onClick={() => onOpenHistory?.()}
+          className="rounded-2xl border border-white/10 bg-[#111216] p-4 text-left transition hover:border-amber-500/35"
+        >
           <div className="flex items-center justify-between">
             <span className="text-xs font-medium text-zinc-400">
               Streamed This Week
@@ -1228,7 +1239,7 @@ export function StudioSection({
               ? ` (${new Date(creditsSummary.previousStreamAt).toLocaleDateString()})`
               : ""}
           </p>
-        </div>
+        </button>
       </div>
 
       {/* Mobile Pane Switcher (Sticky below Navbar) */}

@@ -20,12 +20,14 @@ import {
   Home,
   Coins,
   Tv,
+  History,
 } from "lucide-react";
 
 export type AppTab =
   | "landing"
   | "overview"
   | "studio"
+  | "history"
   | "pricing"
   | "tutorial"
   | "users"
@@ -76,6 +78,7 @@ export function Navbar({
     ? [
         { id: "overview", label: "Overview", shortLabel: "Home", icon: Layers },
         { id: "studio", label: "Dashboard", shortLabel: "Dashboard", icon: Sparkles },
+        { id: "history", label: "History", shortLabel: "History", icon: History },
         { id: "tutorial", label: "Tutorial & OBS", shortLabel: "OBS Guide", icon: Tv },
         { id: "pricing", label: "Pricing", shortLabel: "Pricing", icon: CreditCard },
         { id: "users", label: "Users", shortLabel: "Users", icon: Users },
@@ -84,6 +87,7 @@ export function Navbar({
       ]
     : [
         { id: "studio", label: "Dashboard", shortLabel: "Dashboard", icon: Sparkles },
+        { id: "history", label: "History", shortLabel: "History", icon: History },
         { id: "tutorial", label: "Tutorial & OBS", shortLabel: "OBS Guide", icon: Tv },
         { id: "pricing", label: "Pricing", shortLabel: "Pricing", icon: CreditCard },
       ];
@@ -244,6 +248,8 @@ export function Navbar({
           className={`no-scrollbar gap-1 px-1 py-1.5 ${
             visibleItems.length <= 3
               ? "grid grid-cols-3"
+              : visibleItems.length === 4
+              ? "grid grid-cols-4"
               : "flex overflow-x-auto"
           }`}
         >

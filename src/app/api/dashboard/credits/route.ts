@@ -502,6 +502,24 @@ export async function POST(req: NextRequest) {
       }
     }
 
+    const prevCalls = Array.isArray(pub.recentCalls)
+      ? (pub.recentCalls as Array<Record<string, unknown>>)
+      : [];
+    const callEntry = {
+      id: liveId,
+      durationSeconds: effectiveTargetTotal,
+      creditsUsed: totalSessionCredits,
+      status: isFinalize ? "ended" : "active",
+      startedAt:
+        (prevCalls.find((c) => c?.id === liveId)?.startedAt as string) ||
+        nowIso,
+      endedAt: isFinalize ? nowIso : null,
+    };
+    const nextCalls = [
+      callEntry,
+      ...prevCalls.filter((c) => c && c.id !== liveId),
+    ].slice(0, 30);
+
     await clerk.users.updateUserMetadata(ctx.user.clerkUserId, {
       publicMetadata: {
         ...pub,
@@ -511,6 +529,7 @@ export async function POST(req: NextRequest) {
         previousStreamCredits: totalSessionCredits,
         previousStreamDurationSec: effectiveTargetTotal,
         previousStreamAt: nowIso,
+        recentCalls: nextCalls,
         sessionBilled: sessionBilledMap,
         recordedLiveIds: isFinalize
           ? [...recordedIds.slice(-30), liveId]

@@ -8,6 +8,7 @@ import { Navbar, type AppTab } from "@/components/Navbar";
 import { LandingPageSection } from "@/components/LandingPageSection";
 import { OverviewSection } from "@/components/OverviewSection";
 import { StudioSection } from "@/components/StudioSection";
+import { AccountHistorySection } from "@/components/AccountHistorySection";
 import { PricingSection } from "@/components/PricingSection";
 import { TutorialSection } from "@/components/TutorialSection";
 import { UsersSection } from "@/components/UsersSection";
@@ -59,7 +60,11 @@ export function GoldstreamApp({
       return "landing";
     }
     if (!initialAdmin) {
-      if (requestedTab === "pricing" || requestedTab === "tutorial") {
+      if (
+        requestedTab === "history" ||
+        requestedTab === "pricing" ||
+        requestedTab === "tutorial"
+      ) {
         return requestedTab;
       }
       return defaultSignedInTab;
@@ -138,7 +143,10 @@ export function GoldstreamApp({
       if (state.isSignedIn) {
         setActiveTab((prev) => {
           if (prev === "landing") return defaultSignedInTab;
-          if (!state.isAdmin && !["studio", "pricing", "tutorial"].includes(prev)) {
+          if (
+            !state.isAdmin &&
+            !["studio", "history", "pricing", "tutorial"].includes(prev)
+          ) {
             return "studio";
           }
           return prev;
@@ -174,7 +182,10 @@ export function GoldstreamApp({
           }
           setActiveTab((prev) => {
             if (requestedTab && requestedTab !== "landing") {
-              if (!adminFlag && !["studio", "pricing", "tutorial"].includes(requestedTab)) {
+              if (
+                !adminFlag &&
+                !["studio", "history", "pricing", "tutorial"].includes(requestedTab)
+              ) {
                 return defaultSignedInTab;
               }
               return requestedTab;
@@ -380,6 +391,7 @@ export function GoldstreamApp({
             )}
             {(activeTab === "studio" ||
               (!effectiveAdmin &&
+                activeTab !== "history" &&
                 activeTab !== "pricing" &&
                 activeTab !== "tutorial")) && (
               <StudioSection
@@ -397,6 +409,13 @@ export function GoldstreamApp({
                 onCreditsChange={setCreditBalance}
                 onOpenTutorial={() => setActiveTab("tutorial")}
                 onOpenReferrals={() => setActiveTab("pricing")}
+                onOpenHistory={() => setActiveTab("history")}
+              />
+            )}
+            {activeTab === "history" && (
+              <AccountHistorySection
+                onOpenStudio={() => setActiveTab("studio")}
+                onOpenPricing={() => setActiveTab("pricing")}
               />
             )}
             {activeTab === "tutorial" && (
