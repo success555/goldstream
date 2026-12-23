@@ -25,6 +25,9 @@ import {
   CreditCard,
   XCircle,
   Clock,
+  Snowflake,
+  Ban,
+  Trash2,
 } from "lucide-react";
 import type { AdminUserItem } from "@/app/api/admin/users/route";
 import type { AdminReferralAuditRow, ReferralConfig } from "@/lib/referrals";
@@ -147,6 +150,9 @@ create policy "Service role manages payment transactions" on public.payment_tran
 grant all privileges on table public.payment_transactions to postgres, service_role;
 revoke all on table public.payment_transactions from anon, authenticated;
 
+alter table public.profiles
+  add column if not exists balance_frozen boolean not null default false;
+
 notify pgrst, 'reload schema';`;
 
 export function UsersSection({
@@ -168,6 +174,15 @@ export function UsersSection({
   const [creditAmounts, setCreditAmounts] = useState<Record<string, string>>({});
   const [creditNotes, setCreditNotes] = useState<Record<string, string>>({});
   const [copiedSql, setCopiedSql] = useState(false);
+  const [confirmDeleteUserId, setConfirmDeleteUserId] = useState<string | null>(
+    null
+  );
+  const [userTotals, setUserTotals] = useState({
+    totalUsers: 0,
+    activePlansCount: 0,
+    frozenCount: 0,
+    blockedCount: 0,
+  });
 
   // Admin Referral Program state
   const [refConfig, setRefConfig] = useState<ReferralConfig>({
@@ -271,7 +286,16 @@ export function UsersSection({
       if (!res.ok) {
         setError(data?.error || "Failed to load users");
       } else {
-        setUsers(data.users || []);
+        const list = (data.users || []) as AdminUserItem[];
+        setUsers(list);
+        setUserTotals(
+          data.totals || {
+            totalUsers: Number(data.totalUsers ?? list.length) || list.length,
+            activePlansCount: list.filter((u) => u.activePlan !== "none").length,
+            frozenCount: list.filter((u) => u.balanceFrozen).length,
+            blockedCount: list.filter((u) => u.locked).length,
+          }
+        );
         setSupabaseWarning(data.supabaseError || null);
       }
     } catch (err) {
@@ -343,6 +367,8 @@ export function UsersSection({
     user: AdminUserItem,
     payload: {
       role?: "admin" | "user";
+      lockAction?: "lock" | "unlock";
+      freezeAction?: "freeze" | "unfreeze";
       plan?: "standard" | "premium" | "ultimate";
       creditAction?: "fund" | "deduct";
       amount?: number;
@@ -395,6 +421,22 @@ export function UsersSection({
           type: "success",
           message: `Updated ${label} role to ${payload.role}.`,
         });
+      } else if (payload.freezeAction) {
+        setActionFeedback({
+          type: "success",
+          message:
+            payload.freezeAction === "freeze"
+              ? `Froze credit balance for ${label}. They cannot spend credits until unfrozen.`
+              : `Unfroze credit balance for ${label}.`,
+        });
+      } else if (payload.lockAction) {
+        setActionFeedback({
+          type: "success",
+          message:
+            payload.lockAction === "lock"
+              ? `Blocked ${label} and revoked active sessions.`
+              : `Unblocked ${label}. They can sign in again.`,
+        });
       }
 
       await loadUsers();
@@ -403,6 +445,41 @@ export function UsersSection({
       setActionFeedback({
         type: "error",
         message: err instanceof Error ? err.message : "Network error",
+      });
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleDeleteUser = async (user: AdminUserItem) => {
+    setBusyId(user.clerkUserId);
+    setActionFeedback(null);
+    try {
+      const res = await authFetch("/api/admin/users", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ clerkUserId: user.clerkUserId }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setActionFeedback({
+          type: "error",
+          message: data?.error || "Failed to delete user account.",
+        });
+        return;
+      }
+      setConfirmDeleteUserId(null);
+      const label = user.email || user.fullName || user.clerkUserId;
+      setActionFeedback({
+        type: "success",
+        message: `Deleted user account for ${label}.`,
+      });
+      await loadUsers();
+      onCreditsUpdated?.();
+    } catch (err) {
+      setActionFeedback({
+        type: "error",
+        message: err instanceof Error ? err.message : "Network error deleting user.",
       });
     } finally {
       setBusyId(null);
@@ -822,6 +899,40 @@ export function UsersSection({
         )}
       </div>
 
+      {/* Total Users Overview Strip */}
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+        <div className="rounded-2xl border border-amber-500/30 bg-[#111216] p-4">
+          <p className="text-[11px] font-medium text-zinc-400">Total Users</p>
+          <p className="mt-1 font-mono text-2xl font-extrabold text-white">
+            {userTotals.totalUsers.toLocaleString()}
+          </p>
+        </div>
+        <div className="rounded-2xl border border-white/10 bg-[#111216] p-4">
+          <p className="text-[11px] font-medium text-zinc-400">
+            Active Paid Plans
+          </p>
+          <p className="mt-1 font-mono text-2xl font-extrabold text-emerald-300">
+            {userTotals.activePlansCount.toLocaleString()}
+          </p>
+        </div>
+        <div className="rounded-2xl border border-sky-500/25 bg-[#111216] p-4">
+          <p className="text-[11px] font-medium text-zinc-400">
+            Frozen Balances
+          </p>
+          <p className="mt-1 font-mono text-2xl font-extrabold text-sky-300">
+            {userTotals.frozenCount.toLocaleString()}
+          </p>
+        </div>
+        <div className="rounded-2xl border border-rose-500/25 bg-[#111216] p-4">
+          <p className="text-[11px] font-medium text-zinc-400">
+            Blocked Accounts
+          </p>
+          <p className="mt-1 font-mono text-2xl font-extrabold text-rose-300">
+            {userTotals.blockedCount.toLocaleString()}
+          </p>
+        </div>
+      </div>
+
       {/* Search Bar */}
       <div className="relative">
         <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-400" />
@@ -929,20 +1040,34 @@ export function UsersSection({
                       </p>
                       <p className="truncate text-xs text-zinc-400">{u.email}</p>
                     </div>
-                    <span
-                      className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2.5 py-0.5 text-[10px] font-bold uppercase ${
-                        u.role === "admin"
-                          ? "border border-amber-500/40 bg-amber-500/15 text-amber-300"
-                          : "border border-white/10 bg-white/5 text-zinc-300"
-                      }`}
-                    >
-                      {u.role === "admin" ? (
-                        <Shield className="h-2.5 w-2.5" />
-                      ) : (
-                        <UserIcon className="h-2.5 w-2.5" />
+                    <div className="flex shrink-0 flex-wrap items-center justify-end gap-1">
+                      {u.balanceFrozen && (
+                        <span className="inline-flex items-center gap-1 rounded-full border border-sky-500/40 bg-sky-500/15 px-2 py-0.5 text-[10px] font-bold uppercase text-sky-300">
+                          <Snowflake className="h-2.5 w-2.5" />
+                          Frozen
+                        </span>
                       )}
-                      {u.role}
-                    </span>
+                      {u.locked && (
+                        <span className="inline-flex items-center gap-1 rounded-full border border-rose-500/40 bg-rose-500/15 px-2 py-0.5 text-[10px] font-bold uppercase text-rose-300">
+                          <Ban className="h-2.5 w-2.5" />
+                          Blocked
+                        </span>
+                      )}
+                      <span
+                        className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2.5 py-0.5 text-[10px] font-bold uppercase ${
+                          u.role === "admin"
+                            ? "border border-amber-500/40 bg-amber-500/15 text-amber-300"
+                            : "border border-white/10 bg-white/5 text-zinc-300"
+                        }`}
+                      >
+                        {u.role === "admin" ? (
+                          <Shield className="h-2.5 w-2.5" />
+                        ) : (
+                          <UserIcon className="h-2.5 w-2.5" />
+                        )}
+                        {u.role}
+                      </span>
+                    </div>
                   </div>
 
                   <div className="mt-4 grid grid-cols-2 gap-2 rounded-xl border border-white/10 bg-zinc-950 p-3 text-xs">
@@ -1086,6 +1211,82 @@ export function UsersSection({
                   >
                     {u.role === "admin" ? "Set as User" : "Make Admin"}
                   </button>
+
+                  {/* Freeze Balance & Block Account Controls */}
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      onClick={() =>
+                        handleAction(u, {
+                          freezeAction: u.balanceFrozen ? "unfreeze" : "freeze",
+                        })
+                      }
+                      className={`inline-flex min-h-[34px] items-center justify-center gap-1 rounded-lg border px-2 py-1.5 text-[11px] font-semibold transition disabled:opacity-50 ${
+                        u.balanceFrozen
+                          ? "border-sky-400/50 bg-sky-500/20 text-sky-200 hover:bg-sky-500/30"
+                          : "border-white/10 bg-zinc-900 text-zinc-300 hover:border-sky-500/40 hover:text-sky-300"
+                      }`}
+                    >
+                      <Snowflake className="h-3 w-3" />
+                      {u.balanceFrozen ? "Unfreeze Bal" : "Freeze Bal"}
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      onClick={() =>
+                        handleAction(u, {
+                          lockAction: u.locked ? "unlock" : "lock",
+                        })
+                      }
+                      className={`inline-flex min-h-[34px] items-center justify-center gap-1 rounded-lg border px-2 py-1.5 text-[11px] font-semibold transition disabled:opacity-50 ${
+                        u.locked
+                          ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25"
+                          : "border-amber-500/30 bg-amber-500/10 text-amber-300 hover:bg-amber-500/20"
+                      }`}
+                    >
+                      <Ban className="h-3 w-3" />
+                      {u.locked ? "Unblock" : "Block User"}
+                    </button>
+                  </div>
+
+                  {/* Delete Account (2-step Confirmation) */}
+                  {confirmDeleteUserId === u.clerkUserId ? (
+                    <div className="rounded-lg border border-rose-500/40 bg-rose-500/10 p-2">
+                      <p className="text-[10px] font-medium text-rose-200">
+                        Permanently delete this user?
+                      </p>
+                      <div className="mt-1.5 grid grid-cols-2 gap-1.5">
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => void handleDeleteUser(u)}
+                          className="rounded-md bg-rose-600 px-2 py-1 text-[11px] font-bold text-white transition hover:bg-rose-500 disabled:opacity-50"
+                        >
+                          {isBusy ? "Deleting..." : "Confirm Delete"}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => setConfirmDeleteUserId(null)}
+                          className="rounded-md border border-white/15 bg-zinc-900 px-2 py-1 text-[11px] font-medium text-zinc-300 hover:bg-zinc-800"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      onClick={() => setConfirmDeleteUserId(u.clerkUserId)}
+                      className="inline-flex min-h-[34px] w-full items-center justify-center gap-1.5 rounded-lg border border-rose-500/25 bg-rose-500/5 px-2.5 py-1.5 text-[11px] font-semibold text-rose-300 transition hover:border-rose-500/50 hover:bg-rose-500/15 disabled:opacity-50"
+                    >
+                      <Trash2 className="h-3 w-3" />
+                      Delete Account
+                    </button>
+                  )}
                 </div>
               </div>
             );

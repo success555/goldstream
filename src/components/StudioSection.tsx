@@ -1166,14 +1166,20 @@ export function StudioSection({
           <p className="mt-2 font-mono text-2xl font-extrabold text-white">
             {(creditsSummary?.creditBalance ?? 0).toLocaleString()}
           </p>
-          <p className="mt-1 text-[11px] text-zinc-400">
-            Plan:{" "}
-            <span className="font-semibold capitalize text-amber-300">
-              {creditsSummary?.activePlan && creditsSummary.activePlan !== "none"
-                ? creditsSummary.activePlan
-                : "No active plan"}
-            </span>
-          </p>
+          {creditsSummary?.balanceFrozen && !isAdmin ? (
+            <p className="mt-1 text-[11px] font-semibold text-sky-300">
+              Balance Frozen by Admin &bull; Contact support
+            </p>
+          ) : (
+            <p className="mt-1 text-[11px] text-zinc-400">
+              Plan:{" "}
+              <span className="font-semibold capitalize text-amber-300">
+                {creditsSummary?.activePlan && creditsSummary.activePlan !== "none"
+                  ? creditsSummary.activePlan
+                  : "No active plan"}
+              </span>
+            </p>
+          )}
         </div>
 
         <div className="rounded-2xl border border-white/10 bg-[#111216] p-4">

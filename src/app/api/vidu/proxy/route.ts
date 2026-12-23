@@ -297,12 +297,21 @@ export async function POST(req: NextRequest) {
     });
   }
 
-  // Enforce available Goldstream credit balance before spending real Vidu credits
+  // Enforce frozen account & available Goldstream credit balance before spending real Vidu credits
   if (
     method === "POST" &&
     path.startsWith("/live/v1/streams") &&
     !ctx.isAdmin
   ) {
+    if (ctx.balanceFrozen) {
+      return NextResponse.json(
+        {
+          error:
+            "Your account balance is currently frozen by an administrator. Contact support to unfreeze your credits.",
+        },
+        { status: 403 }
+      );
+    }
     if (userCreditBalance <= 0) {
       return NextResponse.json(
         {

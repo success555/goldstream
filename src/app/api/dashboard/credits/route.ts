@@ -22,6 +22,7 @@ export interface DashboardCreditsSummary {
   supabaseReady: boolean;
   activePlan: string;
   creditBalance: number;
+  balanceFrozen?: boolean;
   monthlyAllowance: number;
   creditsUsedAllTime: number;
   creditsStreamedThisWeek: number;
@@ -110,6 +111,7 @@ export async function GET(req: NextRequest) {
     creditBalance: ctx.profile
       ? Number(ctx.profile.credits_balance ?? 0)
       : Number(fb?.creditsBalance ?? 0),
+    balanceFrozen: Boolean(ctx.balanceFrozen),
     monthlyAllowance: ctx.profile
       ? Number(ctx.profile.monthly_credit_allowance ?? 0)
       : Number(fb?.monthlyAllowance ?? 0),
@@ -300,7 +302,8 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({
       recorded: false,
       creditBalance: curBal,
-      exhausted: !ctx.isAdmin && curBal <= 0,
+      balanceFrozen: Boolean(ctx.balanceFrozen),
+      exhausted: !ctx.isAdmin && (curBal <= 0 || Boolean(ctx.balanceFrozen)),
     });
   }
 
@@ -538,7 +541,8 @@ export async function POST(req: NextRequest) {
     creditsUsed: totalSessionCredits,
     deltaDeducted,
     creditBalance: nextBalance,
-    exhausted: !ctx.isAdmin && nextBalance <= 0,
+    balanceFrozen: Boolean(ctx.balanceFrozen),
+    exhausted: !ctx.isAdmin && (nextBalance <= 0 || Boolean(ctx.balanceFrozen)),
     telemetry: authoritativeTelemetry,
   });
 }

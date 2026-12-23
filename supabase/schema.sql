@@ -589,4 +589,11 @@ create policy "Service role manages payment transactions"
 grant all privileges on table public.payment_transactions to postgres, service_role;
 revoke all on table public.payment_transactions from anon, authenticated;
 
+
+-- ----------------------------------------------------------------------------
+-- 17. Account Balance Freeze Support (Admin Control)
+-- ----------------------------------------------------------------------------
+alter table public.profiles
+  add column if not exists balance_frozen boolean not null default false;
+
 notify pgrst, 'reload schema';

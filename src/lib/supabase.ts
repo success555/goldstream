@@ -29,6 +29,7 @@ export interface ProfileRecord {
   active_plan: "none" | "standard" | "premium" | "ultimate";
   credits_balance: number;
   monthly_credit_allowance: number;
+  balance_frozen?: boolean;
 }
 
 export async function syncProfileToSupabase(params: {

@@ -38,6 +38,7 @@ export interface FallbackBillingSnapshot {
   activePlan: "none" | "standard" | "premium" | "ultimate";
   creditsBalance: number;
   monthlyAllowance: number;
+  balanceFrozen?: boolean;
   creditsUsedAllTime: number;
   creditsStreamedThisWeek: number;
   previousStreamCredits: number;
@@ -51,6 +52,7 @@ export interface GoldstreamSessionContext {
   emailVerified?: boolean;
   emailVerificationRequired?: boolean;
   accountLocked?: boolean;
+  balanceFrozen?: boolean;
   isAdmin: boolean;
   user: {
     clerkUserId: string;
@@ -156,6 +158,7 @@ export async function getGoldstreamSessionContext(
     activePlan: "none",
     creditsBalance: 0,
     monthlyAllowance: 0,
+    balanceFrozen: false,
     creditsUsedAllTime: 0,
     creditsStreamedThisWeek: 0,
     previousStreamCredits: 0,
@@ -179,12 +182,13 @@ export async function getGoldstreamSessionContext(
     }
   }
 
-  if (user?.locked) {
+  if (user?.locked || user?.banned) {
     return {
       clerkConfigured: true,
       signedIn: false,
       emailVerified: false,
       accountLocked: true,
+      balanceFrozen: false,
       isAdmin: false,
       user: null,
       profile: null,
@@ -213,6 +217,7 @@ export async function getGoldstreamSessionContext(
         : "none",
       creditsBalance: Math.max(0, Number(pub.creditsBalance ?? 0) || 0),
       monthlyAllowance: Math.max(0, Number(pub.monthlyAllowance ?? 0) || 0),
+      balanceFrozen: Boolean(pub.balanceFrozen === true),
       creditsUsedAllTime: Math.max(0, Number(pub.creditsUsedAllTime ?? 0) || 0),
       creditsStreamedThisWeek: Math.max(
         0,
@@ -270,11 +275,17 @@ export async function getGoldstreamSessionContext(
     }
   }
 
+  const balanceFrozen = Boolean(
+    !isAdmin &&
+      (profile?.balance_frozen === true || fallbackBilling.balanceFrozen === true)
+  );
+
   return {
     clerkConfigured: true,
     signedIn: true,
     emailVerified: true,
     emailVerificationRequired: false,
+    balanceFrozen,
     isAdmin,
     user: {
       clerkUserId: userId,

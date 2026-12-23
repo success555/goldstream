@@ -6,6 +6,7 @@ import {
 } from "@/lib/auth";
 import { getSupabaseAdmin, isSupabaseConfigured } from "@/lib/supabase";
 import { getGoldstreamPricingTiers } from "@/lib/pricing";
+import { deactivateObsSessionsForUser } from "@/lib/obs-session-store";
 import { safePublicErrorMessage } from "@/lib/log-redaction";
 import {
   ALLOWED_PLANS,
@@ -22,6 +23,7 @@ export interface AdminUserItem {
   fullName: string | null;
   role: "admin" | "user";
   locked?: boolean;
+  balanceFrozen?: boolean;
   activePlan: "none" | "standard" | "premium" | "ultimate";
   creditsBalance: number;
   createdAt: string;
@@ -49,24 +51,32 @@ export async function GET(req: NextRequest) {
   const supabase = getSupabaseAdmin();
   const profileByClerkId = new Map<string, Record<string, unknown>>();
   let supabaseError: string | null = null;
+  let supabaseTotalCount = 0;
 
   if (supabase) {
-    const { data, error } = await supabase
-      .from("profiles")
-      .select("*")
-      .order("created_at", { ascending: false })
-      .limit(100);
-    if (error) {
-      supabaseError = error.message;
-    } else if (data) {
-      for (const row of data) {
+    const [listRes, countRes] = await Promise.all([
+      supabase
+        .from("profiles")
+        .select("*")
+        .order("created_at", { ascending: false })
+        .limit(100),
+      supabase
+        .from("profiles")
+        .select("id", { count: "exact", head: true }),
+    ]);
+    if (listRes.error) {
+      supabaseError = listRes.error.message;
+    } else if (listRes.data) {
+      for (const row of listRes.data) {
         profileByClerkId.set(String(row.clerk_user_id), row);
       }
+      supabaseTotalCount = countRes.count ?? listRes.data.length;
     }
   }
 
   const users: AdminUserItem[] = [];
   const seenClerkIds = new Set<string>();
+  let clerkTotalCount = 0;
 
   if (isClerkConfigured()) {
     try {
@@ -75,6 +85,11 @@ export async function GET(req: NextRequest) {
         limit: 100,
         orderBy: "-created_at",
       });
+      clerkTotalCount =
+        typeof clerkRes.totalCount === "number"
+          ? clerkRes.totalCount
+          : clerkRes.data.length;
+
       for (const u of clerkRes.data) {
         const email =
           u.emailAddresses?.find((e) => e.id === u.primaryEmailAddressId)
@@ -97,6 +112,10 @@ export async function GET(req: NextRequest) {
             ? (pub.activePlan as AdminUserItem["activePlan"])
             : "none";
         const metaCredits = Math.max(0, Number(pub.creditsBalance ?? 0) || 0);
+        const isBlocked = Boolean(u.locked || u.banned);
+        const isFrozen = Boolean(
+          sbRow?.balance_frozen === true || pub.balanceFrozen === true
+        );
 
         users.push({
           id: sbRow ? String(sbRow.id) : u.id,
@@ -104,7 +123,8 @@ export async function GET(req: NextRequest) {
           email,
           fullName,
           role,
-          locked: Boolean(u.locked),
+          locked: isBlocked,
+          balanceFrozen: isFrozen,
           activePlan: sbRow
             ? (sbRow.active_plan as AdminUserItem["activePlan"]) || metaPlan
             : metaPlan,
@@ -133,6 +153,8 @@ export async function GET(req: NextRequest) {
       email: String(row.email),
       fullName: (row.full_name as string | null) ?? null,
       role: row.role === "admin" ? "admin" : "user",
+      locked: false,
+      balanceFrozen: Boolean(row.balance_frozen === true),
       activePlan: (row.active_plan as AdminUserItem["activePlan"]) || "none",
       creditsBalance: Number(row.credits_balance ?? 0),
       createdAt: String(row.created_at),
@@ -140,8 +162,17 @@ export async function GET(req: NextRequest) {
     });
   }
 
+  const totalUsers = Math.max(clerkTotalCount, supabaseTotalCount, users.length);
+
   return NextResponse.json({
     users,
+    totalUsers,
+    totals: {
+      totalUsers,
+      activePlansCount: users.filter((u) => u.activePlan !== "none").length,
+      frozenCount: users.filter((u) => u.balanceFrozen).length,
+      blockedCount: users.filter((u) => u.locked).length,
+    },
     clerkConfigured: isClerkConfigured(),
     supabaseConfigured: isSupabaseConfigured(),
     supabaseError,
@@ -152,6 +183,7 @@ interface PatchUserBody {
   clerkUserId: string;
   role?: "admin" | "user";
   lockAction?: "lock" | "unlock";
+  freezeAction?: "freeze" | "unfreeze";
   plan?: "standard" | "premium" | "ultimate";
   addCredits?: number;
   creditAction?: "fund" | "deduct";
@@ -187,6 +219,15 @@ export async function PATCH(req: NextRequest) {
       { status: 400 }
     );
   }
+  if (
+    body.freezeAction !== undefined &&
+    !["freeze", "unfreeze"].includes(body.freezeAction)
+  ) {
+    return NextResponse.json(
+      { error: "Invalid freezeAction. Must be 'freeze' or 'unfreeze'." },
+      { status: 400 }
+    );
+  }
 
   const clerkIdCheck = validateIdentifier(
     body.clerkUserId,
@@ -197,6 +238,17 @@ export async function PATCH(req: NextRequest) {
     return NextResponse.json({ error: clerkIdCheck.error }, { status: 400 });
   }
   body.clerkUserId = clerkIdCheck.value;
+
+  if (
+    ctx.user?.clerkUserId &&
+    body.clerkUserId === ctx.user.clerkUserId &&
+    (body.lockAction === "lock" || body.freezeAction === "freeze")
+  ) {
+    return NextResponse.json(
+      { error: "You cannot block or freeze your own active admin account." },
+      { status: 400 }
+    );
+  }
 
   const notesCheck = validateSafeText(body.notes ?? "", "notes", {
     maxLength: 240,
@@ -353,6 +405,9 @@ export async function PATCH(req: NextRequest) {
 
       const updates: Record<string, unknown> = {};
       if (body.role) updates.role = body.role;
+      if (body.freezeAction) {
+        updates.balance_frozen = body.freezeAction === "freeze";
+      }
       if (body.plan) {
         updates.active_plan = body.plan;
         updates.monthly_credit_allowance = planCreditsToAdd;
@@ -375,10 +430,15 @@ export async function PATCH(req: NextRequest) {
           });
 
           if (!rpcRes.error && typeof rpcRes.data === "number") {
-            if (body.role) {
+            const extraUpdates: Record<string, unknown> = {};
+            if (body.role) extraUpdates.role = body.role;
+            if (body.freezeAction) {
+              extraUpdates.balance_frozen = body.freezeAction === "freeze";
+            }
+            if (Object.keys(extraUpdates).length > 0) {
               await supabase
                 .from("profiles")
-                .update({ role: body.role })
+                .update(extraUpdates)
                 .eq("id", existing.id);
             }
             storageMode = "supabase";
@@ -454,12 +514,50 @@ export async function PATCH(req: NextRequest) {
     }
   }
 
+  let nextBalanceFrozen =
+    body.freezeAction !== undefined
+      ? body.freezeAction === "freeze"
+      : Boolean(clerkPub.balanceFrozen === true);
+
   if (clerk && clerkUser) {
     if (body.lockAction === "lock") {
-      await clerk.users.lockUser(body.clerkUserId);
+      try {
+        await clerk.users.banUser(body.clerkUserId);
+      } catch {
+        await clerk.users.lockUser(body.clerkUserId).catch(() => {});
+      }
+      try {
+        const activeSessions = await clerk.sessions.getSessionList({
+          userId: body.clerkUserId,
+          status: "active",
+          limit: 50,
+        });
+        for (const sess of activeSessions.data) {
+          await clerk.sessions.revokeSession(sess.id).catch(() => {});
+        }
+      } catch {
+        // Ignore session revocation failure
+      }
+      deactivateObsSessionsForUser(body.clerkUserId);
+      if (supabase) {
+        const { data: prof } = await supabase
+          .from("profiles")
+          .select("id")
+          .eq("clerk_user_id", body.clerkUserId)
+          .maybeSingle();
+        if (prof?.id) {
+          await supabase
+            .from("stream_sessions")
+            .update({ status: "ended", ended_at: new Date().toISOString() })
+            .eq("user_id", prof.id)
+            .in("status", ["waiting", "active"]);
+        }
+      }
     } else if (body.lockAction === "unlock") {
-      await clerk.users.unlockUser(body.clerkUserId);
+      await clerk.users.unbanUser(body.clerkUserId).catch(() => {});
+      await clerk.users.unlockUser(body.clerkUserId).catch(() => {});
     }
+
     await clerk.users.updateUserMetadata(body.clerkUserId, {
       publicMetadata: {
         ...clerkPub,
@@ -467,6 +565,7 @@ export async function PATCH(req: NextRequest) {
         activePlan: finalPlan,
         creditsBalance: finalBalance,
         monthlyAllowance: finalAllowance,
+        balanceFrozen: nextBalanceFrozen,
       },
     });
   }
@@ -477,7 +576,137 @@ export async function PATCH(req: NextRequest) {
     creditsBalance: finalBalance,
     appliedDelta: finalDelta,
     activePlan: finalPlan,
+    balanceFrozen: nextBalanceFrozen,
+    locked:
+      body.lockAction !== undefined
+        ? body.lockAction === "lock"
+        : Boolean(clerkUser?.locked || clerkUser?.banned),
     storage: storageMode,
+    supabaseNotice,
+  });
+}
+
+export async function DELETE(req: NextRequest) {
+  const ctx = await getGoldstreamSessionContext(req);
+  if (!ctx.signedIn || !ctx.isAdmin) {
+    return NextResponse.json(
+      { error: "Admin access required" },
+      { status: ctx.signedIn ? 403 : 401 }
+    );
+  }
+
+  let rawClerkUserId: unknown = req.nextUrl.searchParams.get("clerkUserId");
+  if (!rawClerkUserId) {
+    try {
+      const body = (await req.json()) as { clerkUserId?: unknown };
+      rawClerkUserId = body?.clerkUserId;
+    } catch {
+      rawClerkUserId = null;
+    }
+  }
+
+  const clerkIdCheck = validateIdentifier(
+    rawClerkUserId,
+    "clerkUserId",
+    /^[a-zA-Z0-9_-]{4,128}$/
+  );
+  if (!clerkIdCheck.ok) {
+    return NextResponse.json({ error: clerkIdCheck.error }, { status: 400 });
+  }
+  const targetClerkUserId = clerkIdCheck.value;
+
+  if (ctx.user?.clerkUserId && targetClerkUserId === ctx.user.clerkUserId) {
+    return NextResponse.json(
+      { error: "You cannot delete your own active admin account." },
+      { status: 400 }
+    );
+  }
+
+  // 1. Stop any active OBS relays and stream sessions for this user
+  deactivateObsSessionsForUser(targetClerkUserId);
+
+  const supabase = getSupabaseAdmin();
+  let supabaseDeleted = false;
+  let supabaseNotice: string | null = null;
+
+  if (supabase) {
+    try {
+      const { data: prof } = await supabase
+        .from("profiles")
+        .select("id")
+        .eq("clerk_user_id", targetClerkUserId)
+        .maybeSingle();
+
+      if (prof?.id) {
+        await supabase
+          .from("stream_sessions")
+          .update({ status: "ended", ended_at: new Date().toISOString() })
+          .eq("user_id", prof.id)
+          .in("status", ["waiting", "active"]);
+
+        const { error: delErr } = await supabase
+          .from("profiles")
+          .delete()
+          .eq("id", prof.id);
+
+        if (delErr) {
+          supabaseNotice = delErr.message;
+        } else {
+          supabaseDeleted = true;
+        }
+      }
+    } catch (err) {
+      supabaseNotice =
+        err instanceof Error ? err.message : "Supabase profile delete failed.";
+    }
+  }
+
+  // 2. Revoke sessions & delete user in Clerk
+  let clerkDeleted = false;
+  if (isClerkConfigured()) {
+    try {
+      const clerk = getGoldstreamClerkClient();
+      const activeSessions = await clerk.sessions
+        .getSessionList({
+          userId: targetClerkUserId,
+          status: "active",
+          limit: 50,
+        })
+        .catch(() => null);
+      if (activeSessions?.data) {
+        for (const sess of activeSessions.data) {
+          await clerk.sessions.revokeSession(sess.id).catch(() => {});
+        }
+      }
+      await clerk.users.deleteUser(targetClerkUserId);
+      clerkDeleted = true;
+    } catch (err) {
+      if (!supabaseDeleted) {
+        return NextResponse.json(
+          {
+            error: safePublicErrorMessage(
+              err,
+              "Failed to delete user account in Clerk."
+            ),
+          },
+          { status: 500 }
+        );
+      }
+    }
+  }
+
+  if (!clerkDeleted && !supabaseDeleted) {
+    return NextResponse.json(
+      { error: "User account could not be found or deleted." },
+      { status: 404 }
+    );
+  }
+
+  return NextResponse.json({
+    ok: true,
+    deletedClerkUserId: targetClerkUserId,
+    clerkDeleted,
+    supabaseDeleted,
     supabaseNotice,
   });
 }
