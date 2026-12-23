@@ -28,8 +28,10 @@ import {
   Snowflake,
   Ban,
   Trash2,
+  Server,
 } from "lucide-react";
 import type { AdminUserItem } from "@/app/api/admin/users/route";
+import type { AdminViduCreditsResponse } from "@/app/api/admin/vidu-credits/route";
 import type { AdminReferralAuditRow, ReferralConfig } from "@/lib/referrals";
 import type {
   PaymentHistoryTotals,
@@ -184,6 +186,25 @@ export function UsersSection({
     frozenCount: 0,
     blockedCount: 0,
   });
+  const [viduWallet, setViduWallet] =
+    useState<AdminViduCreditsResponse | null>(null);
+  const [viduLoading, setViduLoading] = useState(false);
+
+  const loadViduWalletAdmin = useCallback(async () => {
+    setViduLoading(true);
+    try {
+      const res = await authFetch("/api/admin/vidu-credits", {
+        cache: "no-store",
+      });
+      if (!res.ok) return;
+      const data = (await res.json()) as AdminViduCreditsResponse;
+      setViduWallet(data);
+    } catch {
+      // Ignore Vidu wallet fetch failures
+    } finally {
+      setViduLoading(false);
+    }
+  }, []);
 
   // Admin Referral Program state
   const [refConfig, setRefConfig] = useState<ReferralConfig>({
@@ -315,7 +336,14 @@ export function UsersSection({
     void loadUsers();
     void loadReferralsAdmin();
     void loadPaymentsAdmin();
-  }, [loadUsers, loadReferralsAdmin, loadPaymentsAdmin, authReady]);
+    void loadViduWalletAdmin();
+  }, [
+    loadUsers,
+    loadReferralsAdmin,
+    loadPaymentsAdmin,
+    loadViduWalletAdmin,
+    authReady,
+  ]);
 
   const handleSaveReferralSettings = async (nextEnabled?: boolean) => {
     const pct = Number(refPercentInput);
@@ -551,6 +579,7 @@ export function UsersSection({
               void loadUsers();
               void loadReferralsAdmin();
               void loadPaymentsAdmin();
+              void loadViduWalletAdmin();
             }}
             disabled={loading}
             className="inline-flex min-h-[40px] items-center gap-2 rounded-xl border border-white/15 bg-zinc-900 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-zinc-800 disabled:opacity-60"
@@ -904,8 +933,8 @@ export function UsersSection({
         )}
       </div>
 
-      {/* Total Users & Wallet Credits Overview Strip */}
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
+      {/* Total Users, User Wallets & Vidu API Wallet Overview Strip */}
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
         <div className="rounded-2xl border border-amber-500/30 bg-[#111216] p-4">
           <p className="text-[11px] font-medium text-zinc-400">Total Users</p>
           <p className="mt-1 font-mono text-2xl font-extrabold text-white">
@@ -923,6 +952,47 @@ export function UsersSection({
           <p className="mt-0.5 text-[10px] text-amber-200/75">
             ~{Math.round(userTotals.totalWalletCredits / 60).toLocaleString()} mins across all users
           </p>
+        </div>
+        <div className="rounded-2xl border border-emerald-500/35 bg-emerald-500/10 p-4">
+          <div className="flex items-center justify-between gap-1">
+            <p className="text-[11px] font-medium text-emerald-200">
+              Vidu API Wallet
+            </p>
+            <Server className="h-3.5 w-3.5 shrink-0 text-emerald-300" />
+          </div>
+          {viduLoading && !viduWallet ? (
+            <p className="mt-2 flex items-center gap-1.5 text-xs text-zinc-400">
+              <Loader2 className="h-3.5 w-3.5 animate-spin text-emerald-300" />
+              Loading...
+            </p>
+          ) : viduWallet && !viduWallet.configured ? (
+            <p className="mt-1.5 text-xs font-semibold text-amber-300">
+              API Key Not Set
+            </p>
+          ) : viduWallet?.error ? (
+            <p className="mt-1.5 line-clamp-2 text-[11px] font-medium text-rose-300">
+              {viduWallet.error}
+            </p>
+          ) : (
+            <>
+              <p className="mt-1 font-mono text-2xl font-extrabold text-emerald-300">
+                {(viduWallet?.totalCreditRemain ?? 0).toLocaleString()}
+              </p>
+              <p className="mt-0.5 text-[10px] text-emerald-200/80">
+                Slots: {viduWallet?.currentConcurrency ?? 0}/
+                {viduWallet?.concurrencyLimit ?? 0}
+                {(viduWallet?.packages?.[0]?.validTo &&
+                  ` • Exp ${new Date(viduWallet.packages[0].validTo).toLocaleDateString()}`) ||
+                  ""}
+              </p>
+              {viduWallet &&
+                viduWallet.totalCreditRemain < userTotals.totalWalletCredits && (
+                  <p className="mt-1 text-[10px] font-semibold text-amber-300">
+                    Lower than user wallets!
+                  </p>
+                )}
+            </>
+          )}
         </div>
         <div className="rounded-2xl border border-white/10 bg-[#111216] p-4">
           <p className="text-[11px] font-medium text-zinc-400">
