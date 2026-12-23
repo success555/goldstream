@@ -179,6 +179,7 @@ export function UsersSection({
   );
   const [userTotals, setUserTotals] = useState({
     totalUsers: 0,
+    totalWalletCredits: 0,
     activePlansCount: 0,
     frozenCount: 0,
     blockedCount: 0,
@@ -291,6 +292,10 @@ export function UsersSection({
         setUserTotals(
           data.totals || {
             totalUsers: Number(data.totalUsers ?? list.length) || list.length,
+            totalWalletCredits: list.reduce(
+              (sum, u) => sum + Math.max(0, Number(u.creditsBalance ?? 0) || 0),
+              0
+            ),
             activePlansCount: list.filter((u) => u.activePlan !== "none").length,
             frozenCount: list.filter((u) => u.balanceFrozen).length,
             blockedCount: list.filter((u) => u.locked).length,
@@ -899,12 +904,24 @@ export function UsersSection({
         )}
       </div>
 
-      {/* Total Users Overview Strip */}
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+      {/* Total Users & Wallet Credits Overview Strip */}
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
         <div className="rounded-2xl border border-amber-500/30 bg-[#111216] p-4">
           <p className="text-[11px] font-medium text-zinc-400">Total Users</p>
           <p className="mt-1 font-mono text-2xl font-extrabold text-white">
             {userTotals.totalUsers.toLocaleString()}
+          </p>
+        </div>
+        <div className="rounded-2xl border border-amber-400/40 bg-amber-500/10 p-4">
+          <p className="text-[11px] font-medium text-amber-200">
+            Total Wallet Credits
+          </p>
+          <p className="mt-1 flex items-center gap-1.5 font-mono text-2xl font-extrabold text-amber-300">
+            <Coins className="h-5 w-5 shrink-0" />
+            {userTotals.totalWalletCredits.toLocaleString()}
+          </p>
+          <p className="mt-0.5 text-[10px] text-amber-200/75">
+            ~{Math.round(userTotals.totalWalletCredits / 60).toLocaleString()} mins across all users
           </p>
         </div>
         <div className="rounded-2xl border border-white/10 bg-[#111216] p-4">

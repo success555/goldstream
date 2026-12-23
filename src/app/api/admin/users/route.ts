@@ -54,23 +54,32 @@ export async function GET(req: NextRequest) {
   let supabaseTotalCount = 0;
 
   if (supabase) {
-    const [listRes, countRes] = await Promise.all([
-      supabase
-        .from("profiles")
-        .select("*")
-        .order("created_at", { ascending: false })
-        .limit(100),
-      supabase
-        .from("profiles")
-        .select("id", { count: "exact", head: true }),
-    ]);
-    if (listRes.error) {
-      supabaseError = listRes.error.message;
-    } else if (listRes.data) {
-      for (const row of listRes.data) {
-        profileByClerkId.set(String(row.clerk_user_id), row);
+    const pageSize = 1000;
+    let offset = 0;
+    const countRes = await supabase
+      .from("profiles")
+      .select("id", { count: "exact", head: true });
+    if (countRes.error) {
+      supabaseError = countRes.error.message;
+    } else {
+      supabaseTotalCount = countRes.count ?? 0;
+      while (offset < 10000) {
+        const listRes = await supabase
+          .from("profiles")
+          .select("*")
+          .order("created_at", { ascending: false })
+          .range(offset, offset + pageSize - 1);
+        if (listRes.error) {
+          supabaseError = listRes.error.message;
+          break;
+        }
+        const rows = listRes.data ?? [];
+        for (const row of rows) {
+          profileByClerkId.set(String(row.clerk_user_id), row);
+        }
+        if (rows.length < pageSize) break;
+        offset += pageSize;
       }
-      supabaseTotalCount = countRes.count ?? listRes.data.length;
     }
   }
 
@@ -81,59 +90,69 @@ export async function GET(req: NextRequest) {
   if (isClerkConfigured()) {
     try {
       const client = getGoldstreamClerkClient();
-      const clerkRes = await client.users.getUserList({
-        limit: 100,
-        orderBy: "-created_at",
-      });
-      clerkTotalCount =
-        typeof clerkRes.totalCount === "number"
-          ? clerkRes.totalCount
-          : clerkRes.data.length;
-
-      for (const u of clerkRes.data) {
-        const email =
-          u.emailAddresses?.find((e) => e.id === u.primaryEmailAddressId)
-            ?.emailAddress ||
-          u.emailAddresses?.[0]?.emailAddress ||
-          "";
-        const fullName =
-          [u.firstName, u.lastName].filter(Boolean).join(" ") ||
-          u.username ||
-          null;
-        const pub = (u.publicMetadata ?? {}) as Record<string, unknown>;
-        const role: "admin" | "user" = pub.role === "admin" ? "admin" : "user";
-
-        const sbRow = profileByClerkId.get(u.id);
-        seenClerkIds.add(u.id);
-
-        const metaPlan =
-          typeof pub.activePlan === "string" &&
-          ["standard", "premium", "ultimate"].includes(pub.activePlan)
-            ? (pub.activePlan as AdminUserItem["activePlan"])
-            : "none";
-        const metaCredits = Math.max(0, Number(pub.creditsBalance ?? 0) || 0);
-        const isBlocked = Boolean(u.locked || u.banned);
-        const isFrozen = Boolean(
-          sbRow?.balance_frozen === true || pub.balanceFrozen === true
-        );
-
-        users.push({
-          id: sbRow ? String(sbRow.id) : u.id,
-          clerkUserId: u.id,
-          email,
-          fullName,
-          role,
-          locked: isBlocked,
-          balanceFrozen: isFrozen,
-          activePlan: sbRow
-            ? (sbRow.active_plan as AdminUserItem["activePlan"]) || metaPlan
-            : metaPlan,
-          creditsBalance: sbRow
-            ? Number(sbRow.credits_balance ?? metaCredits)
-            : metaCredits,
-          createdAt: new Date(u.createdAt).toISOString(),
-          source: sbRow ? "supabase+clerk" : "clerk",
+      const clerkPageSize = 100;
+      let clerkOffset = 0;
+      while (clerkOffset < 5000) {
+        const clerkRes = await client.users.getUserList({
+          limit: clerkPageSize,
+          offset: clerkOffset,
+          orderBy: "-created_at",
         });
+        if (clerkOffset === 0) {
+          clerkTotalCount =
+            typeof clerkRes.totalCount === "number"
+              ? clerkRes.totalCount
+              : clerkRes.data.length;
+        }
+
+        for (const u of clerkRes.data) {
+          const email =
+            u.emailAddresses?.find((e) => e.id === u.primaryEmailAddressId)
+              ?.emailAddress ||
+            u.emailAddresses?.[0]?.emailAddress ||
+            "";
+          const fullName =
+            [u.firstName, u.lastName].filter(Boolean).join(" ") ||
+            u.username ||
+            null;
+          const pub = (u.publicMetadata ?? {}) as Record<string, unknown>;
+          const role: "admin" | "user" = pub.role === "admin" ? "admin" : "user";
+
+          const sbRow = profileByClerkId.get(u.id);
+          seenClerkIds.add(u.id);
+
+          const metaPlan =
+            typeof pub.activePlan === "string" &&
+            ["standard", "premium", "ultimate"].includes(pub.activePlan)
+              ? (pub.activePlan as AdminUserItem["activePlan"])
+              : "none";
+          const metaCredits = Math.max(0, Number(pub.creditsBalance ?? 0) || 0);
+          const isBlocked = Boolean(u.locked || u.banned);
+          const isFrozen = Boolean(
+            sbRow?.balance_frozen === true || pub.balanceFrozen === true
+          );
+
+          users.push({
+            id: sbRow ? String(sbRow.id) : u.id,
+            clerkUserId: u.id,
+            email,
+            fullName,
+            role,
+            locked: isBlocked,
+            balanceFrozen: isFrozen,
+            activePlan: sbRow
+              ? (sbRow.active_plan as AdminUserItem["activePlan"]) || metaPlan
+              : metaPlan,
+            creditsBalance: sbRow
+              ? Number(sbRow.credits_balance ?? metaCredits)
+              : metaCredits,
+            createdAt: new Date(u.createdAt).toISOString(),
+            source: sbRow ? "supabase+clerk" : "clerk",
+          });
+        }
+
+        if (clerkRes.data.length < clerkPageSize) break;
+        clerkOffset += clerkPageSize;
       }
     } catch (err) {
       return NextResponse.json(
@@ -163,12 +182,18 @@ export async function GET(req: NextRequest) {
   }
 
   const totalUsers = Math.max(clerkTotalCount, supabaseTotalCount, users.length);
+  const totalWalletCredits = users.reduce(
+    (sum, u) => sum + Math.max(0, Number(u.creditsBalance ?? 0) || 0),
+    0
+  );
 
   return NextResponse.json({
     users,
     totalUsers,
+    totalWalletCredits,
     totals: {
       totalUsers,
+      totalWalletCredits,
       activePlansCount: users.filter((u) => u.activePlan !== "none").length,
       frozenCount: users.filter((u) => u.balanceFrozen).length,
       blockedCount: users.filter((u) => u.locked).length,
