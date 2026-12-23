@@ -18,8 +18,13 @@ import {
   Check,
   BookOpen,
   Pencil,
+  Gift,
+  Lock,
+  Unlock,
+  Save,
 } from "lucide-react";
 import type { AdminUserItem } from "@/app/api/admin/users/route";
+import type { AdminReferralAuditRow, ReferralConfig } from "@/lib/referrals";
 import { authFetch } from "@/lib/clerk-client-auth";
 
 interface UsersSectionProps {
@@ -66,7 +71,51 @@ create policy "Anyone can view site tutorials" on public.site_tutorials for sele
 drop policy if exists "Service role manages site tutorials" on public.site_tutorials;
 create policy "Service role manages site tutorials" on public.site_tutorials for all to service_role using (true) with check (true);
 grant all privileges on table public.site_tutorials to postgres, service_role;
-grant select on table public.site_tutorials to anon, authenticated;`;
+grant select on table public.site_tutorials to anon, authenticated;
+
+create table if not exists public.site_settings (
+  key text primary key,
+  value jsonb not null default '{}'::jsonb,
+  updated_at timestamptz not null default now()
+);
+alter table public.site_settings enable row level security;
+drop policy if exists "Anyone can view site settings" on public.site_settings;
+create policy "Anyone can view site settings" on public.site_settings for select to anon, authenticated using (true);
+drop policy if exists "Service role manages site settings" on public.site_settings;
+create policy "Service role manages site settings" on public.site_settings for all to service_role using (true) with check (true);
+grant all privileges on table public.site_settings to postgres, service_role;
+grant select on table public.site_settings to anon, authenticated;
+
+alter table public.profiles
+  add column if not exists referral_code text unique,
+  add column if not exists referred_by_user_id uuid references public.profiles(id) on delete set null,
+  add column if not exists referral_credits_locked integer not null default 0 check (referral_credits_locked >= 0);
+
+create table if not exists public.referrals (
+  id uuid primary key default gen_random_uuid(),
+  referrer_user_id uuid not null references public.profiles(id) on delete cascade,
+  referred_user_id uuid not null unique references public.profiles(id) on delete cascade,
+  referral_code text not null,
+  status text not null default 'signed_up' check (status in ('signed_up', 'rewarded', 'rejected')),
+  plan_id text,
+  reward_percent numeric(5, 2) not null default 0,
+  reward_credits integer not null default 0,
+  unlocked boolean not null default false,
+  qualifying_payment_ref text,
+  created_at timestamptz not null default now(),
+  rewarded_at timestamptz,
+  unlocked_at timestamptz
+);
+alter table public.referrals enable row level security;
+drop policy if exists "Users can view own referrals" on public.referrals;
+create policy "Users can view own referrals" on public.referrals for select to authenticated using (
+  referrer_user_id in (select id from public.profiles where clerk_user_id = (auth.jwt() ->> 'sub'))
+  or referred_user_id in (select id from public.profiles where clerk_user_id = (auth.jwt() ->> 'sub'))
+);
+drop policy if exists "Service role manages referrals" on public.referrals;
+create policy "Service role manages referrals" on public.referrals for all to service_role using (true) with check (true);
+grant all privileges on table public.referrals to postgres, service_role;
+grant select on table public.referrals to authenticated;`;
 
 export function UsersSection({
   onPreviewUserView,
@@ -87,6 +136,47 @@ export function UsersSection({
   const [creditAmounts, setCreditAmounts] = useState<Record<string, string>>({});
   const [creditNotes, setCreditNotes] = useState<Record<string, string>>({});
   const [copiedSql, setCopiedSql] = useState(false);
+
+  // Admin Referral Program state
+  const [refConfig, setRefConfig] = useState<ReferralConfig>({
+    enabled: true,
+    rewardPercent: 10,
+  });
+  const [refPercentInput, setRefPercentInput] = useState("10");
+  const [refTotals, setRefTotals] = useState({
+    totalReferrals: 0,
+    convertedReferrals: 0,
+    unlockedCredits: 0,
+    lockedCredits: 0,
+  });
+  const [recentReferrals, setRecentReferrals] = useState<AdminReferralAuditRow[]>([]);
+  const [savingReferral, setSavingReferral] = useState(false);
+  const [referralNotice, setReferralNotice] = useState<{
+    type: "success" | "error";
+    message: string;
+  } | null>(null);
+
+  const loadReferralsAdmin = useCallback(async () => {
+    try {
+      const res = await authFetch("/api/admin/referrals", { cache: "no-store" });
+      if (!res.ok) return;
+      const data = (await res.json()) as {
+        config?: ReferralConfig;
+        totals?: typeof refTotals;
+        recentReferrals?: AdminReferralAuditRow[];
+      };
+      if (data.config) {
+        setRefConfig(data.config);
+        setRefPercentInput(String(data.config.rewardPercent));
+      }
+      if (data.totals) setRefTotals(data.totals);
+      if (Array.isArray(data.recentReferrals)) {
+        setRecentReferrals(data.recentReferrals);
+      }
+    } catch {
+      // Ignore referral admin fetch errors
+    }
+  }, []);
 
   const loadUsers = useCallback(async () => {
     setLoading(true);
@@ -110,7 +200,59 @@ export function UsersSection({
   useEffect(() => {
     if (!authReady) return;
     void loadUsers();
-  }, [loadUsers, authReady]);
+    void loadReferralsAdmin();
+  }, [loadUsers, loadReferralsAdmin, authReady]);
+
+  const handleSaveReferralSettings = async (nextEnabled?: boolean) => {
+    const pct = Number(refPercentInput);
+    if (!Number.isFinite(pct) || pct < 0 || pct > 100) {
+      setReferralNotice({
+        type: "error",
+        message: "Referral percentage must be between 0 and 100.",
+      });
+      return;
+    }
+    setSavingReferral(true);
+    setReferralNotice(null);
+    try {
+      const enabledValue =
+        typeof nextEnabled === "boolean" ? nextEnabled : refConfig.enabled;
+      const res = await authFetch("/api/admin/referrals", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          enabled: enabledValue,
+          rewardPercent: Math.round(pct * 100) / 100,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.config) {
+        setReferralNotice({
+          type: "error",
+          message: data?.error || "Failed to update referral settings.",
+        });
+        return;
+      }
+      setRefConfig(data.config);
+      setRefPercentInput(String(data.config.rewardPercent));
+      setReferralNotice({
+        type: "success",
+        message:
+          typeof data.warning === "string"
+            ? data.warning
+            : `Referral reward updated: ${data.config.rewardPercent}% (${
+                data.config.enabled ? "Enabled" : "Paused"
+              }).`,
+      });
+    } catch {
+      setReferralNotice({
+        type: "error",
+        message: "Network error saving referral settings.",
+      });
+    } finally {
+      setSavingReferral(false);
+    }
+  };
 
   const handleAction = async (
     user: AdminUserItem,
@@ -238,7 +380,10 @@ export function UsersSection({
 
           <button
             type="button"
-            onClick={() => loadUsers()}
+            onClick={() => {
+              void loadUsers();
+              void loadReferralsAdmin();
+            }}
             disabled={loading}
             className="inline-flex min-h-[40px] items-center gap-2 rounded-xl border border-white/15 bg-zinc-900 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-zinc-800 disabled:opacity-60"
           >
@@ -246,6 +391,151 @@ export function UsersSection({
             Refresh
           </button>
         </div>
+      </div>
+
+      {/* Admin Referral Program % Configuration */}
+      <div className="space-y-4 rounded-2xl border border-amber-500/25 bg-[#111216] p-4 sm:p-5">
+        <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
+          <div className="flex items-start gap-2.5">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-amber-500/15 text-amber-400">
+              <Gift className="h-4 w-4" />
+            </div>
+            <div>
+              <h2 className="text-sm font-bold text-white sm:text-base">
+                Referral Program &amp; Percentage Settings
+              </h2>
+              <p className="mt-0.5 text-[11px] text-zinc-400">
+                Referrer earns this % on a friend&apos;s{" "}
+                <strong className="text-zinc-200">1st paid subscription only</strong>.
+                Bonus stays locked until the referrer has subscribed to any plan in their history.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={savingReferral}
+              onClick={() => void handleSaveReferralSettings(!refConfig.enabled)}
+              className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition ${
+                refConfig.enabled
+                  ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-300"
+                  : "border-white/10 bg-zinc-900 text-zinc-400"
+              }`}
+            >
+              {refConfig.enabled ? "Program Enabled" : "Program Paused"}
+            </button>
+
+            <div className="flex items-center gap-1.5">
+              <input
+                type="number"
+                min={0}
+                max={100}
+                step={0.5}
+                value={refPercentInput}
+                onChange={(e) => setRefPercentInput(e.target.value)}
+                aria-label="Referral reward percentage"
+                className="w-20 rounded-lg border border-white/15 bg-zinc-950 px-2.5 py-1.5 text-center font-mono text-xs text-white focus:border-amber-500/60 focus:outline-none"
+              />
+              <span className="text-xs font-bold text-amber-300">%</span>
+            </div>
+
+            <button
+              type="button"
+              disabled={savingReferral}
+              onClick={() => void handleSaveReferralSettings()}
+              className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg bg-gradient-to-r from-amber-400 to-amber-500 px-3.5 py-1.5 text-xs font-semibold text-zinc-950 transition hover:brightness-105 disabled:opacity-60"
+            >
+              {savingReferral ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Save className="h-3.5 w-3.5" />
+              )}
+              Save Referral %
+            </button>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+          <div className="rounded-xl border border-white/10 bg-zinc-950/70 p-3">
+            <p className="text-[10px] text-zinc-400">Total Referrals</p>
+            <p className="mt-1 font-mono text-base font-bold text-white">
+              {refTotals.totalReferrals}
+            </p>
+          </div>
+          <div className="rounded-xl border border-white/10 bg-zinc-950/70 p-3">
+            <p className="text-[10px] text-zinc-400">1st Plan Conversions</p>
+            <p className="mt-1 font-mono text-base font-bold text-emerald-300">
+              {refTotals.convertedReferrals}
+            </p>
+          </div>
+          <div className="rounded-xl border border-white/10 bg-zinc-950/70 p-3">
+            <p className="text-[10px] text-zinc-400">Unlocked Credits</p>
+            <p className="mt-1 font-mono text-base font-bold text-emerald-300">
+              {refTotals.unlockedCredits.toLocaleString()}
+            </p>
+          </div>
+          <div className="rounded-xl border border-white/10 bg-zinc-950/70 p-3">
+            <p className="text-[10px] text-zinc-400">Locked Credits</p>
+            <p className="mt-1 font-mono text-base font-bold text-amber-300">
+              {refTotals.lockedCredits.toLocaleString()}
+            </p>
+          </div>
+        </div>
+
+        {referralNotice && (
+          <div
+            className={`rounded-xl border px-3 py-2 text-xs ${
+              referralNotice.type === "success"
+                ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
+                : "border-rose-500/30 bg-rose-500/10 text-rose-300"
+            }`}
+          >
+            {referralNotice.message}
+          </div>
+        )}
+
+        {recentReferrals.length > 0 && (
+          <div className="overflow-hidden rounded-xl border border-white/10 bg-zinc-950/60">
+            <div className="border-b border-white/10 px-3 py-1.5 text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
+              Recent Referral Events
+            </div>
+            <div className="max-h-48 divide-y divide-white/10 overflow-y-auto">
+              {recentReferrals.map((row) => (
+                <div
+                  key={row.id}
+                  className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-[11px]"
+                >
+                  <div className="min-w-0">
+                    <span className="font-medium text-white">
+                      {row.referrerEmail}
+                    </span>{" "}
+                    <span className="text-zinc-500">&rarr;</span>{" "}
+                    <span className="text-zinc-300">{row.referredEmailMasked}</span>
+                    {row.planId && (
+                      <span className="ml-2 rounded bg-white/5 px-1.5 py-0.5 text-[10px] capitalize text-zinc-300">
+                        {row.planId} ({row.rewardPercent}%)
+                      </span>
+                    )}
+                  </div>
+                  <div>
+                    {row.status === "signed_up" ? (
+                      <span className="text-zinc-400">Awaiting 1st plan</span>
+                    ) : row.unlocked ? (
+                      <span className="inline-flex items-center gap-1 font-semibold text-emerald-300">
+                        <Unlock className="h-3 w-3" />+{row.rewardCredits} unlocked
+                      </span>
+                    ) : (
+                      <span className="inline-flex items-center gap-1 font-semibold text-amber-300">
+                        <Lock className="h-3 w-3" />+{row.rewardCredits} locked
+                      </span>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Search Bar */}

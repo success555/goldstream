@@ -20,6 +20,7 @@ export const ALLOWED_EMAIL_TEMPLATES = [
   "session_receipt",
   "low_credits",
   "plan_activated",
+  "referral_reward",
 ] as const;
 
 const SCRIPT_PATTERNS: RegExp[] = [

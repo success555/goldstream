@@ -495,3 +495,54 @@ create policy "Service role manages site settings"
 
 grant all privileges on table public.site_settings to postgres, service_role;
 grant select on table public.site_settings to anon, authenticated;
+
+
+-- ----------------------------------------------------------------------------
+-- 15. Referral Program (First Paid Subscription Only + Subscription-Gated Bonus)
+-- ----------------------------------------------------------------------------
+alter table public.profiles
+  add column if not exists referral_code text unique,
+  add column if not exists referred_by_user_id uuid references public.profiles(id) on delete set null,
+  add column if not exists referral_credits_locked integer not null default 0 check (referral_credits_locked >= 0);
+
+create index if not exists idx_profiles_referral_code on public.profiles (referral_code);
+
+create table if not exists public.referrals (
+  id uuid primary key default gen_random_uuid(),
+  referrer_user_id uuid not null references public.profiles(id) on delete cascade,
+  referred_user_id uuid not null unique references public.profiles(id) on delete cascade,
+  referral_code text not null,
+  status text not null default 'signed_up' check (status in ('signed_up', 'rewarded', 'rejected')),
+  plan_id text,
+  reward_percent numeric(5, 2) not null default 0,
+  reward_credits integer not null default 0,
+  unlocked boolean not null default false,
+  qualifying_payment_ref text,
+  created_at timestamptz not null default now(),
+  rewarded_at timestamptz,
+  unlocked_at timestamptz
+);
+
+create index if not exists idx_referrals_referrer_user_id on public.referrals (referrer_user_id);
+create index if not exists idx_referrals_status on public.referrals (status);
+
+alter table public.referrals enable row level security;
+
+drop policy if exists "Users can view own referrals" on public.referrals;
+create policy "Users can view own referrals"
+  on public.referrals for select
+  to authenticated
+  using (
+    referrer_user_id in (select id from public.profiles where clerk_user_id = (auth.jwt() ->> 'sub'))
+    or referred_user_id in (select id from public.profiles where clerk_user_id = (auth.jwt() ->> 'sub'))
+  );
+
+drop policy if exists "Service role manages referrals" on public.referrals;
+create policy "Service role manages referrals"
+  on public.referrals for all
+  to service_role
+  using (true)
+  with check (true);
+
+grant all privileges on table public.referrals to postgres, service_role;
+grant select on table public.referrals to authenticated;

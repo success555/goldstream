@@ -1,10 +1,11 @@
-import React from "react";
+import React, { Suspense } from "react";
 import Link from "next/link";
 import { ClerkLoaded, ClerkLoading, SignUp } from "@clerk/nextjs";
 import { Activity, ArrowLeft, Loader2 } from "lucide-react";
 import { getGoldstreamSessionContext } from "@/lib/auth";
 import { GOLDSTREAM_CLERK_APPEARANCE } from "@/lib/clerk-theme";
 import { ClerkSignedInRedirect } from "@/components/ClerkClientSync";
+import { ReferralCaptureSync } from "@/components/ReferralCaptureSync";
 
 export const dynamic = "force-dynamic";
 
@@ -13,6 +14,9 @@ export default async function SignUpPage() {
 
   return (
     <div className="gold-grid-bg flex min-h-screen flex-col items-center justify-center px-4 py-8">
+      <Suspense fallback={null}>
+        <ReferralCaptureSync />
+      </Suspense>
       <div className="mb-6 flex w-full max-w-md items-center justify-between">
         <Link
           href="/"

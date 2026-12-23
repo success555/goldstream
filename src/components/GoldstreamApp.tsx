@@ -15,6 +15,7 @@ import { ApiDocsSection } from "@/components/ApiDocsSection";
 import { WebSocketLabSection } from "@/components/WebSocketLabSection";
 import { SettingsModal } from "@/components/SettingsModal";
 import { ClerkClientSync } from "@/components/ClerkClientSync";
+import { ReferralCaptureSync } from "@/components/ReferralCaptureSync";
 import {
   authFetch,
   performFullGoldstreamLogout,
@@ -248,6 +249,7 @@ export function GoldstreamApp({
 
   return (
     <div className="gold-grid-bg min-h-screen pb-20 md:pb-8">
+      <ReferralCaptureSync />
       {clerkConfigured && (
         <ClerkClientSync
           onSync={handleClerkClientSync}
@@ -394,6 +396,7 @@ export function GoldstreamApp({
                 customHost={customHost}
                 onCreditsChange={setCreditBalance}
                 onOpenTutorial={() => setActiveTab("tutorial")}
+                onOpenReferrals={() => setActiveTab("pricing")}
               />
             )}
             {activeTab === "tutorial" && (

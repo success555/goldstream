@@ -4,6 +4,7 @@ import { getSupabaseAdmin } from "@/lib/supabase";
 import { getBachsConfig, verifyBachsWebhookSignature } from "@/lib/bachs";
 import { getGoldstreamPricingTiers, type PlanId } from "@/lib/pricing";
 import { isResendConfigured, sendGoldstreamEmail } from "@/lib/resend";
+import { processReferralOnPaidSubscription } from "@/lib/referrals";
 
 export const dynamic = "force-dynamic";
 
@@ -60,6 +61,8 @@ export async function POST(req: NextRequest) {
   const paymentRef = String(data.id || event.id || "");
   let newBalance = creditsToAdd;
   let credited = false;
+  let buyerProfileId: string | null = null;
+  let priorSubsCount = 0;
 
   const supabase = getSupabaseAdmin();
   if (supabase) {
@@ -70,6 +73,7 @@ export async function POST(req: NextRequest) {
       .maybeSingle();
 
     if (profile) {
+      buyerProfileId = String(profile.id);
       if (paymentRef) {
         const { data: existingLedger } = await supabase
           .from("credit_ledger")
@@ -81,6 +85,12 @@ export async function POST(req: NextRequest) {
           return NextResponse.json({ received: true, duplicate: true });
         }
       }
+
+      const { count: existingSubCount } = await supabase
+        .from("subscriptions")
+        .select("id", { count: "exact", head: true })
+        .eq("user_id", profile.id);
+      priorSubsCount = existingSubCount ?? 0;
 
       const noteKey = paymentRef
         ? `bachs:${paymentRef}`
@@ -141,6 +151,7 @@ export async function POST(req: NextRequest) {
   }
 
   // Keep Clerk metadata updated & prevent duplicate processing in Clerk fallback
+  let priorClerkSubscribed = false;
   try {
     const clerk = getGoldstreamClerkClient();
     const clerkUser = await clerk.users.getUser(clerkUserId);
@@ -148,6 +159,7 @@ export async function POST(req: NextRequest) {
     const processedRefs = Array.isArray(pub.processedPaymentRefs)
       ? (pub.processedPaymentRefs as string[])
       : [];
+    priorClerkSubscribed = Boolean(pub.hasSubscribedHistory === true);
     if (paymentRef && processedRefs.includes(paymentRef) && !credited) {
       return NextResponse.json({ received: true, duplicate: true });
     }
@@ -159,6 +171,7 @@ export async function POST(req: NextRequest) {
       publicMetadata: {
         ...pub,
         activePlan: tier.id,
+        hasSubscribedHistory: true,
         creditsBalance: newBalance,
         monthlyAllowance: tier.credits,
         processedPaymentRefs: paymentRef
@@ -179,9 +192,35 @@ export async function POST(req: NextRequest) {
     // Non-fatal
   }
 
+  // Process referral bonus (friend's 1st paid subscription only + unlock buyer's locked bonuses)
+  let referralOutcome = {
+    unlockedOwnBonusCredits: 0,
+    awardedReferrerCredits: 0,
+    awardedReferrerUnlocked: false,
+  };
+  try {
+    referralOutcome = await processReferralOnPaidSubscription({
+      buyerClerkUserId: clerkUserId,
+      buyerProfileId,
+      planId: tier.id,
+      planCredits: creditsToAdd,
+      paymentRef,
+      priorSubscriptionsCount: Math.max(
+        priorSubsCount,
+        priorClerkSubscribed ? 1 : 0
+      ),
+    });
+    if (referralOutcome.unlockedOwnBonusCredits > 0) {
+      newBalance += referralOutcome.unlockedOwnBonusCredits;
+    }
+  } catch {
+    // Non-fatal; subscription credit already succeeded
+  }
+
   return NextResponse.json({
     received: true,
     credited: creditsToAdd,
     newBalance,
+    referralOutcome,
   });
 }

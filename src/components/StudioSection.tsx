@@ -25,6 +25,7 @@ import {
   VolumeX,
   Globe,
   RotateCcw,
+  Gift,
 } from "lucide-react";
 import type { DashboardCreditsSummary } from "@/app/api/dashboard/credits/route";
 import type { StudioDefaults } from "@/lib/studio-defaults";
@@ -78,6 +79,7 @@ interface StudioSectionProps {
   customHost: string;
   onCreditsChange?: (balance: number) => void;
   onOpenTutorial?: () => void;
+  onOpenReferrals?: () => void;
 }
 
 interface ProxyResult {
@@ -136,6 +138,7 @@ export function StudioSection({
   customHost,
   onCreditsChange,
   onOpenTutorial,
+  onOpenReferrals,
 }: StudioSectionProps) {
   const [mobilePane, setMobilePane] = useState<"configure" | "preview">("configure");
 
@@ -1139,6 +1142,16 @@ export function StudioSection({
             Capture your default camera, change subject &amp; background live, and send a clean OBS stream link for display.
           </p>
         </div>
+        {onOpenReferrals && (
+          <button
+            type="button"
+            onClick={onOpenReferrals}
+            className="inline-flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-xl border border-amber-500/35 bg-amber-500/10 px-3.5 py-2 text-xs font-semibold text-amber-300 transition hover:bg-amber-500/20"
+          >
+            <Gift className="h-3.5 w-3.5" />
+            Refer &amp; Earn
+          </button>
+        )}
       </div>
 
       {/* Credit Balance, All-Time Usage & Weekly Streamed Strip */}

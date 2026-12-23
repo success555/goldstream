@@ -22,6 +22,7 @@ import {
   type PricingTier,
 } from "@/lib/pricing";
 import { authFetch } from "@/lib/clerk-client-auth";
+import { ReferralPanel } from "@/components/ReferralPanel";
 import type { AppTab } from "./Navbar";
 
 export type { PricingTier };
@@ -522,6 +523,9 @@ export function PricingSection({
           );
         })}
       </div>
+
+      {/* User Referral Program Card */}
+      <ReferralPanel signedIn={signedIn} />
 
       {/* Selected Plan Summary (Admin Only — hidden from regular users) */}
       {isAdmin && (

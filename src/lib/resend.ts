@@ -5,7 +5,8 @@ export type EmailTemplateType =
   | "welcome"
   | "session_receipt"
   | "low_credits"
-  | "plan_activated";
+  | "plan_activated"
+  | "referral_reward";
 
 export function isResendConfigured(): boolean {
   return Boolean(process.env.RESEND_API_KEY?.trim());
@@ -54,6 +55,24 @@ function buildEmailContent(
       html: `<div style="font-family:sans-serif;background:#09090b;color:#f4f4f5;padding:24px;border-radius:12px;">
         <h2 style="color:#fbbf24;">Plan Activated: ${planLabel}</h2>
         <p><strong>${credits} monthly credits</strong> have been added to your account.</p>
+      </div>`,
+    };
+  }
+
+  if (template === "referral_reward") {
+    const credits = escapeHtml(meta?.credits ?? 0);
+    const unlocked = String(meta?.unlocked ?? "") === "true";
+    return {
+      subject: unlocked
+        ? `You earned +${String(meta?.credits ?? 0).replace(/[\r\n]/g, "")} Goldstream referral credits!`
+        : `You earned +${String(meta?.credits ?? 0).replace(/[\r\n]/g, "")} locked referral credits — subscribe to unlock`,
+      html: `<div style="font-family:sans-serif;background:#09090b;color:#f4f4f5;padding:24px;border-radius:12px;">
+        <h2 style="color:#fbbf24;">Referral Bonus Earned: +${credits} Credits</h2>
+        <p>${
+          unlocked
+            ? `Your invited friend just subscribed to their first plan, and <strong>+${credits} bonus credits</strong> have been added directly to your spendable balance.`
+            : `Your invited friend just subscribed to their first plan, earning you <strong>+${credits} bonus credits</strong>. Subscribe to any pricing plan (Standard, Premium, or Ultimate) to unlock and spend your referral bonus.`
+        }</p>
       </div>`,
     };
   }
