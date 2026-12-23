@@ -22,9 +22,17 @@ import {
   Lock,
   Unlock,
   Save,
+  CreditCard,
+  XCircle,
+  Clock,
 } from "lucide-react";
 import type { AdminUserItem } from "@/app/api/admin/users/route";
 import type { AdminReferralAuditRow, ReferralConfig } from "@/lib/referrals";
+import type {
+  PaymentHistoryTotals,
+  PaymentStatus,
+  PaymentTransactionRecord,
+} from "@/lib/payments";
 import { authFetch } from "@/lib/clerk-client-auth";
 
 interface UsersSectionProps {
@@ -115,7 +123,31 @@ create policy "Users can view own referrals" on public.referrals for select to a
 drop policy if exists "Service role manages referrals" on public.referrals;
 create policy "Service role manages referrals" on public.referrals for all to service_role using (true) with check (true);
 grant all privileges on table public.referrals to postgres, service_role;
-grant select on table public.referrals to authenticated;`;
+grant select on table public.referrals to authenticated;
+
+create table if not exists public.payment_transactions (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid references public.profiles(id) on delete set null,
+  clerk_user_id text,
+  user_email text,
+  plan_id text not null,
+  amount_cents integer not null default 0,
+  currency text not null default 'USD',
+  credits integer not null default 0,
+  status text not null check (status in ('pending', 'succeeded', 'failed')),
+  event_type text not null,
+  external_payment_id text unique,
+  failure_reason text,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+alter table public.payment_transactions enable row level security;
+drop policy if exists "Service role manages payment transactions" on public.payment_transactions;
+create policy "Service role manages payment transactions" on public.payment_transactions for all to service_role using (true) with check (true);
+grant all privileges on table public.payment_transactions to postgres, service_role;
+revoke all on table public.payment_transactions from anon, authenticated;
+
+notify pgrst, 'reload schema';`;
 
 export function UsersSection({
   onPreviewUserView,
@@ -155,6 +187,58 @@ export function UsersSection({
     type: "success" | "error";
     message: string;
   } | null>(null);
+
+  // Admin Payment History state (Successful & Failed payments — Admin Only)
+  const [paymentRows, setPaymentRows] = useState<PaymentTransactionRecord[]>([]);
+  const [paymentTotals, setPaymentTotals] = useState<PaymentHistoryTotals>({
+    totalCount: 0,
+    succeededCount: 0,
+    failedCount: 0,
+    pendingCount: 0,
+    grossRevenueCents: 0,
+  });
+  const [paymentStatusFilter, setPaymentStatusFilter] = useState<
+    "all" | PaymentStatus
+  >("all");
+  const [paymentSearch, setPaymentSearch] = useState("");
+  const [paymentLoading, setPaymentLoading] = useState(false);
+  const [paymentWarning, setPaymentWarning] = useState<string | null>(null);
+
+  const loadPaymentsAdmin = useCallback(
+    async (
+      statusOverride?: "all" | PaymentStatus,
+      searchOverride?: string
+    ) => {
+      setPaymentLoading(true);
+      try {
+        const st = statusOverride ?? paymentStatusFilter;
+        const q = (searchOverride ?? paymentSearch).trim();
+        const params = new URLSearchParams({ status: st, limit: "100" });
+        if (q) params.set("search", q);
+        const res = await authFetch(`/api/admin/payments?${params.toString()}`, {
+          cache: "no-store",
+        });
+        if (!res.ok) return;
+        const data = (await res.json()) as {
+          transactions?: PaymentTransactionRecord[];
+          totals?: PaymentHistoryTotals;
+          warning?: string;
+        };
+        if (Array.isArray(data.transactions)) {
+          setPaymentRows(data.transactions);
+        }
+        if (data.totals) {
+          setPaymentTotals(data.totals);
+        }
+        setPaymentWarning(data.warning || null);
+      } catch {
+        // Ignore payment fetch failures
+      } finally {
+        setPaymentLoading(false);
+      }
+    },
+    [paymentStatusFilter, paymentSearch]
+  );
 
   const loadReferralsAdmin = useCallback(async () => {
     try {
@@ -201,7 +285,8 @@ export function UsersSection({
     if (!authReady) return;
     void loadUsers();
     void loadReferralsAdmin();
-  }, [loadUsers, loadReferralsAdmin, authReady]);
+    void loadPaymentsAdmin();
+  }, [loadUsers, loadReferralsAdmin, loadPaymentsAdmin, authReady]);
 
   const handleSaveReferralSettings = async (nextEnabled?: boolean) => {
     const pct = Number(refPercentInput);
@@ -383,6 +468,7 @@ export function UsersSection({
             onClick={() => {
               void loadUsers();
               void loadReferralsAdmin();
+              void loadPaymentsAdmin();
             }}
             disabled={loading}
             className="inline-flex min-h-[40px] items-center gap-2 rounded-xl border border-white/15 bg-zinc-900 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-zinc-800 disabled:opacity-60"
@@ -528,6 +614,204 @@ export function UsersSection({
                     ) : (
                       <span className="inline-flex items-center gap-1 font-semibold text-amber-300">
                         <Lock className="h-3 w-3" />+{row.rewardCredits} locked
+                      </span>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Admin-Only Payment History (Successful & Failed Payments) */}
+      <div className="space-y-4 rounded-2xl border border-white/10 bg-[#111216] p-4 sm:p-5">
+        <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
+          <div className="flex items-start gap-2.5">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-emerald-500/15 text-emerald-400">
+              <CreditCard className="h-4 w-4" />
+            </div>
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="text-sm font-bold text-white sm:text-base">
+                  Payment History (Admin Only)
+                </h2>
+                <span className="rounded-full border border-white/10 bg-white/5 px-2 py-0.5 text-[10px] font-semibold uppercase text-zinc-300">
+                  Bachs.io
+                </span>
+              </div>
+              <p className="mt-0.5 text-[11px] text-zinc-400">
+                Tracks checkout attempts, successful subscriptions, and failed or expired payments.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            {(
+              [
+                { id: "all", label: "All" },
+                { id: "succeeded", label: "Succeeded" },
+                { id: "failed", label: "Failed" },
+                { id: "pending", label: "Pending" },
+              ] as const
+            ).map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => {
+                  setPaymentStatusFilter(tab.id);
+                  void loadPaymentsAdmin(tab.id, paymentSearch);
+                }}
+                className={`rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition ${
+                  paymentStatusFilter === tab.id
+                    ? "border-amber-500/50 bg-amber-500/20 text-amber-200"
+                    : "border-white/10 bg-zinc-900 text-zinc-400 hover:text-zinc-200"
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+          <div className="rounded-xl border border-emerald-500/25 bg-zinc-950/70 p-3">
+            <p className="text-[10px] text-zinc-400">Successful Payments</p>
+            <p className="mt-1 font-mono text-base font-bold text-emerald-300">
+              {paymentTotals.succeededCount}
+            </p>
+          </div>
+          <div className="rounded-xl border border-rose-500/25 bg-zinc-950/70 p-3">
+            <p className="text-[10px] text-zinc-400">Failed Payments</p>
+            <p className="mt-1 font-mono text-base font-bold text-rose-300">
+              {paymentTotals.failedCount}
+            </p>
+          </div>
+          <div className="rounded-xl border border-amber-500/25 bg-zinc-950/70 p-3">
+            <p className="text-[10px] text-zinc-400">Pending Checkouts</p>
+            <p className="mt-1 font-mono text-base font-bold text-amber-300">
+              {paymentTotals.pendingCount}
+            </p>
+          </div>
+          <div className="rounded-xl border border-white/10 bg-zinc-950/70 p-3">
+            <p className="text-[10px] text-zinc-400">Gross Revenue</p>
+            <p className="mt-1 font-mono text-base font-bold text-white">
+              ${(paymentTotals.grossRevenueCents / 100).toLocaleString(undefined, {
+                minimumFractionDigits: 2,
+                maximumFractionDigits: 2,
+              })}
+            </p>
+          </div>
+        </div>
+
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+          <div className="relative flex-1">
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-zinc-400" />
+            <input
+              type="text"
+              value={paymentSearch}
+              onChange={(e) => setPaymentSearch(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  void loadPaymentsAdmin(paymentStatusFilter, paymentSearch);
+                }
+              }}
+              placeholder="Filter payments by email, plan, failure reason, or ID..."
+              className="w-full rounded-xl border border-white/10 bg-zinc-950 py-2 pl-9 pr-3 text-xs text-white placeholder:text-zinc-500 focus:border-amber-500/60 focus:outline-none"
+            />
+          </div>
+          <button
+            type="button"
+            disabled={paymentLoading}
+            onClick={() =>
+              void loadPaymentsAdmin(paymentStatusFilter, paymentSearch)
+            }
+            className="inline-flex min-h-[34px] shrink-0 items-center justify-center gap-1.5 rounded-xl border border-white/15 bg-zinc-900 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-zinc-800 disabled:opacity-60"
+          >
+            <RefreshCw
+              className={`h-3.5 w-3.5 ${paymentLoading ? "animate-spin" : ""}`}
+            />
+            Refresh Payments
+          </button>
+        </div>
+
+        {paymentWarning && (
+          <p className="text-[11px] text-amber-300/90">
+            Showing fallback cache ({paymentWarning}). Run the updated{" "}
+            <code>supabase/schema.sql</code> in SQL Editor to persist full Postgres payment history.
+          </p>
+        )}
+
+        {paymentLoading && paymentRows.length === 0 ? (
+          <div className="flex items-center gap-2 py-4 text-xs text-zinc-400">
+            <Loader2 className="h-4 w-4 animate-spin text-amber-400" />
+            Loading payment history...
+          </div>
+        ) : paymentRows.length === 0 ? (
+          <div className="rounded-xl border border-white/10 bg-zinc-950/60 p-4 text-center text-xs text-zinc-400">
+            No {paymentStatusFilter === "all" ? "" : `${paymentStatusFilter} `}
+            payment transactions recorded yet.
+          </div>
+        ) : (
+          <div className="overflow-hidden rounded-xl border border-white/10 bg-zinc-950/60">
+            <div className="max-h-72 divide-y divide-white/10 overflow-y-auto">
+              {paymentRows.map((tx) => (
+                <div
+                  key={tx.id}
+                  className="flex flex-col justify-between gap-2 px-3.5 py-2.5 text-xs sm:flex-row sm:items-center"
+                >
+                  <div className="min-w-0 space-y-0.5">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-semibold text-white">
+                        {tx.userEmail || tx.clerkUserId || "Unknown customer"}
+                      </span>
+                      <span className="rounded bg-white/5 px-1.5 py-0.5 text-[10px] font-semibold capitalize text-amber-200">
+                        {tx.planId}
+                      </span>
+                      <span className="font-mono text-[11px] font-bold text-zinc-200">
+                        ${(tx.amountCents / 100).toFixed(2)} {tx.currency}
+                      </span>
+                      <span className="text-[10px] text-zinc-500">
+                        ({tx.credits.toLocaleString()} credits)
+                      </span>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2 text-[10px] text-zinc-400">
+                      <span>{new Date(tx.createdAt).toLocaleString()}</span>
+                      <span>&bull;</span>
+                      <span className="font-mono">{tx.eventType}</span>
+                      {tx.externalPaymentId && (
+                        <>
+                          <span>&bull;</span>
+                          <span className="font-mono text-zinc-500">
+                            {tx.externalPaymentId}
+                          </span>
+                        </>
+                      )}
+                    </div>
+
+                    {tx.status === "failed" && tx.failureReason && (
+                      <p className="text-[11px] text-rose-300">
+                        Reason: {tx.failureReason}
+                      </p>
+                    )}
+                  </div>
+
+                  <div className="shrink-0">
+                    {tx.status === "succeeded" ? (
+                      <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/35 bg-emerald-500/15 px-2.5 py-0.5 text-[10px] font-semibold text-emerald-300">
+                        <CheckCircle2 className="h-3 w-3" />
+                        Succeeded
+                      </span>
+                    ) : tx.status === "failed" ? (
+                      <span className="inline-flex items-center gap-1 rounded-full border border-rose-500/35 bg-rose-500/15 px-2.5 py-0.5 text-[10px] font-semibold text-rose-300">
+                        <XCircle className="h-3 w-3" />
+                        Failed
+                      </span>
+                    ) : (
+                      <span className="inline-flex items-center gap-1 rounded-full border border-amber-500/35 bg-amber-500/15 px-2.5 py-0.5 text-[10px] font-semibold text-amber-300">
+                        <Clock className="h-3 w-3" />
+                        Pending
                       </span>
                     )}
                   </div>

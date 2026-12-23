@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getGoldstreamSessionContext } from "@/lib/auth";
 import { getGoldstreamPricingTiers, type PlanId } from "@/lib/pricing";
 import { createBachsCheckoutSession, getBachsConfig } from "@/lib/bachs";
+import { recordPaymentTransaction } from "@/lib/payments";
 import { safePublicErrorMessage } from "@/lib/log-redaction";
 
 export const dynamic = "force-dynamic";
@@ -71,6 +72,19 @@ export async function POST(req: NextRequest) {
       cancelUrl: `${origin}/dashboard?tab=pricing&payment=cancelled`,
     });
 
+    await recordPaymentTransaction({
+      userId: ctx.profile?.id ?? null,
+      clerkUserId: ctx.user.clerkUserId,
+      userEmail: ctx.user.email,
+      planId: tier.id,
+      amountCents: Math.round(tier.priceMonthly * 100),
+      currency: bachs.currency,
+      credits: tier.credits,
+      status: "pending",
+      eventType: "checkout.created",
+      externalPaymentId: session.sessionId,
+    });
+
     return NextResponse.json({
       ok: true,
       checkoutUrl: session.checkoutUrl,
@@ -78,6 +92,20 @@ export async function POST(req: NextRequest) {
       sandbox: session.sandbox,
     });
   } catch (err) {
+    await recordPaymentTransaction({
+      userId: ctx.profile?.id ?? null,
+      clerkUserId: ctx.user.clerkUserId,
+      userEmail: ctx.user.email,
+      planId: tier.id,
+      amountCents: Math.round(tier.priceMonthly * 100),
+      currency: bachs.currency,
+      credits: tier.credits,
+      status: "failed",
+      eventType: "checkout.init_failed",
+      failureReason:
+        err instanceof Error ? err.message : "Failed to initialize checkout.",
+    });
+
     return NextResponse.json(
       {
         error: safePublicErrorMessage(

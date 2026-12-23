@@ -5,6 +5,7 @@ import { getBachsConfig, verifyBachsWebhookSignature } from "@/lib/bachs";
 import { getGoldstreamPricingTiers, type PlanId } from "@/lib/pricing";
 import { isResendConfigured, sendGoldstreamEmail } from "@/lib/resend";
 import { processReferralOnPaidSubscription } from "@/lib/referrals";
+import { recordPaymentTransaction } from "@/lib/payments";
 
 export const dynamic = "force-dynamic";
 
@@ -35,11 +36,24 @@ export async function POST(req: NextRequest) {
   }
 
   const eventType = String(event.type || event.event || "");
-  if (
-    !["collection.succeeded", "checkout.completed", "customer.subscription.created"].includes(
-      eventType
-    )
-  ) {
+  const SUCCESS_EVENTS = new Set([
+    "collection.succeeded",
+    "checkout.completed",
+    "customer.subscription.created",
+  ]);
+  const FAILED_EVENTS = new Set([
+    "collection.failed",
+    "payment.failed",
+    "checkout.failed",
+    "checkout.expired",
+    "customer.subscription.payment_failed",
+    "invoice.payment_failed",
+  ]);
+
+  const isSuccessEvent = SUCCESS_EVENTS.has(eventType);
+  const isFailedEvent = FAILED_EVENTS.has(eventType);
+
+  if (!isSuccessEvent && !isFailedEvent) {
     return NextResponse.json({ received: true, ignored: eventType });
   }
 
@@ -51,14 +65,74 @@ export async function POST(req: NextRequest) {
     typeof metadata.plan_id === "string" ? metadata.plan_id : "standard"
   ) as PlanId;
 
-  if (!clerkUserId) {
-    return NextResponse.json({ received: true, skipped: "missing_clerk_user_id" });
-  }
-
   const { tiers } = await getGoldstreamPricingTiers();
   const tier = tiers.find((t) => t.id === planId) ?? tiers[0];
   const creditsToAdd = Number(metadata.credits) || tier.credits;
-  const paymentRef = String(data.id || event.id || "");
+  const paymentRef = String(
+    data.checkout_session_id ||
+      data.session_id ||
+      data.id ||
+      event.id ||
+      ""
+  );
+  const customerObj = (data.customer as Record<string, unknown> | undefined) ?? {};
+  const customerEmail =
+    (typeof customerObj.email === "string" && customerObj.email) ||
+    (typeof data.customer_email === "string" && data.customer_email) ||
+    (typeof metadata.customer_email === "string" && metadata.customer_email) ||
+    null;
+
+  const rawAmountNum = Number(data.amount ?? metadata.price_monthly ?? tier.priceMonthly);
+  const amountCents = Number.isFinite(rawAmountNum) && rawAmountNum > 0
+    ? Math.round(rawAmountNum * 100)
+    : Math.round(tier.priceMonthly * 100);
+  const currency =
+    (typeof data.currency === "string" && data.currency) || cfg.currency || "USD";
+
+  if (isFailedEvent) {
+    const failureReason =
+      (typeof data.failure_reason === "string" && data.failure_reason) ||
+      (typeof data.decline_reason === "string" && data.decline_reason) ||
+      (typeof data.error_message === "string" && data.error_message) ||
+      (typeof data.message === "string" && data.message) ||
+      (typeof data.reason === "string" && data.reason) ||
+      `Payment ${eventType.replace(".", " ")}`;
+
+    await recordPaymentTransaction({
+      clerkUserId,
+      userEmail: customerEmail,
+      planId: tier.id,
+      amountCents,
+      currency,
+      credits: creditsToAdd,
+      status: "failed",
+      eventType,
+      externalPaymentId: paymentRef || null,
+      failureReason,
+    });
+
+    return NextResponse.json({
+      received: true,
+      recorded: "failed",
+      eventType,
+    });
+  }
+
+  if (!clerkUserId) {
+    await recordPaymentTransaction({
+      clerkUserId: null,
+      userEmail: customerEmail,
+      planId: tier.id,
+      amountCents,
+      currency,
+      credits: creditsToAdd,
+      status: "succeeded",
+      eventType,
+      externalPaymentId: paymentRef || null,
+    });
+    return NextResponse.json({ received: true, skipped: "missing_clerk_user_id" });
+  }
+
   let newBalance = creditsToAdd;
   let credited = false;
   let buyerProfileId: string | null = null;
@@ -216,6 +290,19 @@ export async function POST(req: NextRequest) {
   } catch {
     // Non-fatal; subscription credit already succeeded
   }
+
+  await recordPaymentTransaction({
+    userId: buyerProfileId,
+    clerkUserId,
+    userEmail: customerEmail,
+    planId: tier.id,
+    amountCents,
+    currency,
+    credits: creditsToAdd,
+    status: "succeeded",
+    eventType,
+    externalPaymentId: paymentRef || null,
+  });
 
   return NextResponse.json({
     received: true,

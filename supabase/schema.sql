@@ -546,3 +546,47 @@ create policy "Service role manages referrals"
 
 grant all privileges on table public.referrals to postgres, service_role;
 grant select on table public.referrals to authenticated;
+
+
+-- ----------------------------------------------------------------------------
+-- 16. Payment Transactions History (Admin Only — Successful & Failed Payments)
+-- ----------------------------------------------------------------------------
+create table if not exists public.payment_transactions (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid references public.profiles(id) on delete set null,
+  clerk_user_id text,
+  user_email text,
+  plan_id text not null,
+  amount_cents integer not null default 0,
+  currency text not null default 'USD',
+  credits integer not null default 0,
+  status text not null check (status in ('pending', 'succeeded', 'failed')),
+  event_type text not null,
+  external_payment_id text unique,
+  failure_reason text,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create index if not exists idx_payment_transactions_status on public.payment_transactions (status);
+create index if not exists idx_payment_transactions_created_at on public.payment_transactions (created_at desc);
+create index if not exists idx_payment_transactions_clerk_user_id on public.payment_transactions (clerk_user_id);
+
+drop trigger if exists trg_payment_transactions_updated_at on public.payment_transactions;
+create trigger trg_payment_transactions_updated_at
+before update on public.payment_transactions
+for each row execute function public.set_updated_at();
+
+alter table public.payment_transactions enable row level security;
+
+drop policy if exists "Service role manages payment transactions" on public.payment_transactions;
+create policy "Service role manages payment transactions"
+  on public.payment_transactions for all
+  to service_role
+  using (true)
+  with check (true);
+
+grant all privileges on table public.payment_transactions to postgres, service_role;
+revoke all on table public.payment_transactions from anon, authenticated;
+
+notify pgrst, 'reload schema';
