@@ -791,7 +791,8 @@ export function StudioSection({
           setObsAccessKey(json.obsAccessKey);
         }
         setSessionActive(true);
-        sessionStartedAtRef.current = Date.now();
+        // Credit billing timer stays paused until output video feed connects (remoteOutputActive)
+        sessionStartedAtRef.current = null;
         sessionFinalizedRef.current = false;
         lastHeartbeatSecRef.current = 0;
         setLiveElapsedSec(0);
@@ -856,6 +857,11 @@ export function StudioSection({
                     onJoined: () => setRtcJoined(true),
                     onRemoteVideoActive: () => {
                       setRemoteOutputActive(true);
+                      if (!sessionStartedAtRef.current) {
+                        sessionStartedAtRef.current = Date.now();
+                        lastHeartbeatSecRef.current = 0;
+                        setLiveElapsedSec(0);
+                      }
                     },
                     onRemoteVideoEnded: () => {
                       setRemoteOutputActive(false);
@@ -1033,8 +1039,14 @@ export function StudioSection({
   stopSessionRef.current = () => handleStopSession();
 
   // Live per-second credit countdown + 15s server heartbeat + auto-cutoff at 0 credits
+  // Starts only once the live transformed output feed actually connects (remoteOutputActive)
   useEffect(() => {
-    if (!sessionActive || demoMode || !editingSession?.liveId) return;
+    if (!sessionActive || demoMode || !editingSession?.liveId || !remoteOutputActive) {
+      return;
+    }
+    if (!sessionStartedAtRef.current) {
+      sessionStartedAtRef.current = Date.now();
+    }
     const liveId = editingSession.liveId;
     let cancelled = false;
 
@@ -1105,7 +1117,7 @@ export function StudioSection({
       clearInterval(timer);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sessionActive, demoMode, editingSession?.liveId, isAdmin]);
+  }, [sessionActive, demoMode, editingSession?.liveId, remoteOutputActive, isAdmin]);
 
   const handleCopyJson = async () => {
     if (!result) return;
@@ -1744,18 +1756,31 @@ export function StudioSection({
                 {sessionActive && !demoMode && (
                   <span
                     className={`rounded-md px-2 py-0.5 ${
-                      !isAdmin &&
-                      maxSessionSeconds !== null &&
-                      Math.max(0, maxSessionSeconds - liveElapsedSec) <= 30
+                      !remoteOutputActive
+                        ? "bg-white/5 text-amber-200"
+                        : !isAdmin &&
+                          maxSessionSeconds !== null &&
+                          Math.max(0, maxSessionSeconds - liveElapsedSec) <= 30
                         ? "animate-pulse bg-amber-500/20 text-amber-300"
                         : "bg-white/5 text-zinc-200"
                     }`}
                   >
-                    {Math.floor(liveElapsedSec / 60)}:
-                    {String(liveElapsedSec % 60).padStart(2, "0")}
-                    {!isAdmin && maxSessionSeconds !== null
-                      ? ` • ${Math.max(0, maxSessionSeconds - liveElapsedSec)}s left`
-                      : ""}
+                    {!remoteOutputActive ? (
+                      <>
+                        CONNECTING
+                        {!isAdmin && maxSessionSeconds !== null
+                          ? ` • ${maxSessionSeconds}s ready`
+                          : ""}
+                      </>
+                    ) : (
+                      <>
+                        {Math.floor(liveElapsedSec / 60)}:
+                        {String(liveElapsedSec % 60).padStart(2, "0")}
+                        {!isAdmin && maxSessionSeconds !== null
+                          ? ` • ${Math.max(0, maxSessionSeconds - liveElapsedSec)}s left`
+                          : ""}
+                      </>
+                    )}
                   </span>
                 )}
                 {isAdmin && wsAcked && (

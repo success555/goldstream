@@ -344,6 +344,7 @@ export async function POST(req: NextRequest) {
   let alreadyBilledCredits = 0;
   let deltaDeducted = 0;
   let totalSessionCredits = Math.max(0, durationSec);
+  let supabaseWriteSucceeded = false;
 
   if (supabase && ctx.profile) {
     const { data: existingSession } = await supabase
@@ -411,22 +412,30 @@ export async function POST(req: NextRequest) {
 
         if (!rpcRes.error && typeof rpcRes.data === "number") {
           nextBalance = rpcRes.data;
+          supabaseWriteSucceeded = true;
         } else {
           nextBalance = Math.max(0, currentSbBal + deductDelta);
-          await supabase
+          const { error: updErr } = await supabase
             .from("profiles")
             .update({ credits_balance: nextBalance })
             .eq("id", ctx.profile.id);
-          await supabase.from("credit_ledger").insert({
-            user_id: ctx.profile.id,
-            session_id: sessionRow?.id ?? null,
-            delta_credits: deductDelta,
-            reason: "stream_usage",
-            notes: ledgerNote,
-          });
+          if (!updErr) {
+            supabaseWriteSucceeded = true;
+            await supabase.from("credit_ledger").insert({
+              user_id: ctx.profile.id,
+              session_id: sessionRow?.id ?? null,
+              delta_credits: deductDelta,
+              reason: "stream_usage",
+              notes: ledgerNote,
+            });
+          } else {
+            deltaDeducted = 0;
+            nextBalance = currentSbBal;
+          }
         }
       } else {
         nextBalance = currentSbBal;
+        supabaseWriteSucceeded = Boolean(sessionRow?.id);
       }
 
       totalSessionCredits = updatedTotalCredits;
@@ -466,7 +475,7 @@ export async function POST(req: NextRequest) {
     const effectiveAlreadyBilled = Math.max(alreadyBilledCredits, prevMetaBilled);
     const effectiveTargetTotal = Math.max(effectiveAlreadyBilled, durationSec);
 
-    if (!ctx.profile) {
+    if (!ctx.profile || !supabaseWriteSucceeded) {
       const prevMetaBalance = Math.max(0, Number(pub.creditsBalance ?? 0) || 0);
       const needed = Math.max(0, effectiveTargetTotal - effectiveAlreadyBilled);
       deltaDeducted = Math.min(prevMetaBalance, needed);
