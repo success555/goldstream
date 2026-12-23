@@ -31,12 +31,13 @@ html {
   scroll-behavior: smooth;
   background-color: var(--bg-canvas);
   color: var(--text-primary);
+  overflow-x: clip;
 }
 
 body {
   background-color: var(--bg-canvas);
   color: var(--text-primary);
-  overflow-x: hidden;
+  overflow-x: clip;
   -webkit-font-smoothing: antialiased;
 }
 
@@ -47,6 +48,12 @@ body {
     linear-gradient(to bottom, rgba(255, 255, 255, 0.03) 1px, transparent 1px);
   background-size: 100% 100%, 48px 48px, 48px 48px;
   background-attachment: fixed;
+}
+
+@media (max-width: 768px) {
+  .gold-grid-bg {
+    background-attachment: scroll;
+  }
 }
 
 .no-scrollbar::-webkit-scrollbar {

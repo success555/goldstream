@@ -248,7 +248,7 @@ export function GoldstreamApp({
   };
 
   return (
-    <div className="gold-grid-bg min-h-screen pb-20 md:pb-8">
+    <div className="gold-grid-bg min-h-screen overflow-x-clip pb-24 md:pb-8">
       <ReferralCaptureSync />
       {clerkConfigured && (
         <ClerkClientSync

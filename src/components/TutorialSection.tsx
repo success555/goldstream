@@ -749,7 +749,7 @@ export function TutorialSection({
                 </div>
               </div>
               {step.highlight && (
-                <code className="shrink-0 self-start rounded-lg border border-emerald-500/25 bg-emerald-500/10 px-2.5 py-1 font-mono text-[11px] text-emerald-200">
+                <code className="max-w-full break-words self-start rounded-lg border border-emerald-500/25 bg-emerald-500/10 px-2.5 py-1 font-mono text-[11px] text-emerald-200 sm:shrink-0">
                   {step.highlight}
                 </code>
               )}

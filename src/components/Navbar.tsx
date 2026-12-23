@@ -99,14 +99,14 @@ export function Navbar({
             onClick={() =>
               onSelectTab(!signedIn ? "landing" : isAdmin ? "overview" : "studio")
             }
-            className="flex items-center gap-2.5 text-left focus:outline-none"
+            className="flex min-w-0 items-center gap-2 text-left focus:outline-none sm:gap-2.5"
           >
-            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-amber-400 via-amber-500 to-orange-600 shadow-lg shadow-amber-500/20">
-              <Activity className="h-5 w-5 text-zinc-950" />
+            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-amber-400 via-amber-500 to-orange-600 shadow-lg shadow-amber-500/20 sm:h-9 sm:w-9">
+              <Activity className="h-4 w-4 text-zinc-950 sm:h-5 sm:w-5" />
             </div>
-            <div>
+            <div className="min-w-0">
               <div className="flex items-center gap-1.5">
-                <span className="text-base font-bold tracking-tight text-white sm:text-lg">
+                <span className="truncate text-sm font-bold tracking-tight text-white sm:text-lg">
                   Goldstream
                 </span>
                 {isAdmin && (
@@ -149,7 +149,7 @@ export function Navbar({
           </nav>
 
           {/* Right Action Controls */}
-          <div className="flex items-center gap-1.5 sm:gap-2">
+          <div className="flex shrink-0 items-center gap-1 sm:gap-2">
             <PwaInstallButton />
             {realIsAdmin && signedIn && (
               <button
@@ -214,17 +214,17 @@ export function Navbar({
                 <UserButton />
               </div>
             ) : (
-              <div className="flex items-center gap-1.5">
+              <div className="flex items-center gap-1 sm:gap-1.5">
                 <Link
                   href="/sign-in"
-                  className="inline-flex min-h-[36px] items-center gap-1.5 rounded-full border border-white/15 bg-zinc-900 px-3 py-1.5 text-xs font-semibold text-white transition hover:border-amber-500/40 hover:bg-zinc-800"
+                  className="inline-flex min-h-[34px] items-center gap-1 whitespace-nowrap rounded-full border border-white/15 bg-zinc-900 px-2.5 py-1.5 text-[11px] font-semibold text-white transition hover:border-amber-500/40 hover:bg-zinc-800 sm:min-h-[36px] sm:gap-1.5 sm:px-3 sm:text-xs"
                 >
                   <LogIn className="h-3.5 w-3.5 text-amber-400" />
                   Sign In
                 </Link>
                 <Link
                   href="/sign-up"
-                  className="inline-flex min-h-[36px] items-center gap-1.5 rounded-full bg-gradient-to-r from-amber-400 to-amber-500 px-3 py-1.5 text-xs font-semibold text-zinc-950 transition hover:brightness-105"
+                  className="inline-flex min-h-[34px] items-center gap-1 whitespace-nowrap rounded-full bg-gradient-to-r from-amber-400 to-amber-500 px-2.5 py-1.5 text-[11px] font-semibold text-zinc-950 transition hover:brightness-105 sm:min-h-[36px] sm:gap-1.5 sm:px-3 sm:text-xs"
                 >
                   <UserPlus className="h-3.5 w-3.5" />
                   Sign Up
@@ -241,7 +241,7 @@ export function Navbar({
         className="pb-safe fixed inset-x-0 bottom-0 z-40 border-t border-white/10 bg-[#09090b]/95 backdrop-blur-xl md:hidden"
       >
         <div
-          className={`gap-1 px-1 py-1.5 ${
+          className={`no-scrollbar gap-1 px-1 py-1.5 ${
             visibleItems.length <= 3
               ? "grid grid-cols-3"
               : "flex overflow-x-auto"
@@ -255,7 +255,7 @@ export function Navbar({
                 key={item.id}
                 type="button"
                 onClick={() => onSelectTab(item.id)}
-                className={`flex min-h-[48px] shrink-0 flex-col items-center justify-center gap-1 rounded-xl px-2.5 py-1.5 text-[10px] font-medium transition ${
+                className={`flex min-h-[48px] min-w-[66px] flex-1 shrink-0 flex-col items-center justify-center gap-1 rounded-xl px-2 py-1.5 text-[10px] font-medium transition ${
                   isActive
                     ? "bg-amber-500/15 text-amber-300"
                     : "text-zinc-400 hover:text-zinc-200"

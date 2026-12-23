@@ -1231,8 +1231,8 @@ export function StudioSection({
         </div>
       </div>
 
-      {/* Mobile Pane Switcher */}
-      <div className="grid grid-cols-2 gap-2 rounded-xl border border-white/10 bg-[#111216] p-1 lg:hidden">
+      {/* Mobile Pane Switcher (Sticky below Navbar) */}
+      <div className="sticky top-[4.25rem] z-30 grid grid-cols-2 gap-2 rounded-xl border border-white/10 bg-[#111216]/95 p-1 shadow-lg backdrop-blur-md lg:hidden">
         <button
           type="button"
           onClick={() => setMobilePane("configure")}
@@ -1261,7 +1261,7 @@ export function StudioSection({
       <div className="grid gap-6 lg:grid-cols-12">
         {/* Left: Camera + Target Subject & Output Background Controls */}
         <div
-          className={`space-y-4 rounded-2xl border border-white/10 bg-[#111216] p-5 lg:col-span-5 ${
+          className={`min-w-0 space-y-4 rounded-2xl border border-white/10 bg-[#111216] p-4 sm:p-5 lg:col-span-5 ${
             mobilePane === "configure" ? "block" : "hidden lg:block"
           }`}
         >
@@ -1510,7 +1510,7 @@ export function StudioSection({
                       <p className="text-[10px] font-semibold uppercase tracking-wider text-amber-300/90">
                         Saved Combos ({savedPresets.length})
                       </p>
-                      <div className="grid grid-cols-2 gap-2">
+                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                         {savedPresets.map((preset) => {
                           const thumbUri =
                             preset.targetImage?.dataUri ||
@@ -1585,7 +1585,7 @@ export function StudioSection({
                       <p className="text-[10px] font-semibold uppercase tracking-wider text-amber-300/90">
                         Your Saved Image &amp; Background Gallery
                       </p>
-                      <div className="grid grid-cols-3 gap-2">
+                      <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
                         {savedAssets.slice(0, 9).map((item) => {
                           const isSelected =
                             item.assetType === "subject"
@@ -1736,7 +1736,7 @@ export function StudioSection({
 
         {/* Right: Dual-Feed Preview Stage, OBS Stream Link & JSON Inspector */}
         <div
-          className={`space-y-4 lg:col-span-7 ${
+          className={`min-w-0 space-y-4 lg:col-span-7 ${
             mobilePane === "preview" ? "block" : "hidden lg:block"
           }`}
         >
@@ -1988,6 +1988,40 @@ export function StudioSection({
                   </div>
                 </div>
               </div>
+
+              {/* Mobile Live Controls Bar (visible on <lg preview tab so users can Hangup without switching tabs) */}
+              {(sessionActive || validationError) && (
+                <div className="space-y-2 lg:hidden">
+                  {validationError && (
+                    <div className="flex items-start gap-2 rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-300">
+                      <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+                      <span>{validationError}</span>
+                    </div>
+                  )}
+                  {sessionActive && (
+                    <div className="flex flex-wrap gap-2">
+                      {wsAcked && (
+                        <button
+                          type="button"
+                          onClick={handlePushLiveTargetUpdate}
+                          className="flex min-h-[42px] flex-1 items-center justify-center gap-1.5 rounded-xl border border-amber-500/40 bg-amber-500/15 px-3 py-2 text-xs font-semibold text-amber-300 transition hover:bg-amber-500/25"
+                        >
+                          <RefreshCw className="h-3.5 w-3.5" />
+                          Update Output / BG
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => handleStopSession()}
+                        className="flex min-h-[42px] flex-1 items-center justify-center gap-1.5 rounded-xl border border-rose-500/40 bg-rose-500/15 px-3 py-2 text-xs font-semibold text-rose-300 transition hover:bg-rose-500/25"
+                      >
+                        <Square className="h-3.5 w-3.5" />
+                        Hangup
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
 
               {/* OBS Display Link Card */}
               <div className="rounded-xl border border-amber-500/25 bg-[#0d0e13] p-3.5">

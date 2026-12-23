@@ -87,12 +87,12 @@ export function LandingPageSection({
   return (
     <div className="space-y-14 pb-14">
       {/* Hero Section */}
-      <section className="relative overflow-hidden rounded-3xl border border-white/10 bg-[#111216] p-6 sm:p-10 lg:p-14">
+      <section className="relative overflow-hidden rounded-3xl border border-white/10 bg-[#111216] p-5 sm:p-10 lg:p-14">
         <div className="pointer-events-none absolute -right-24 -top-24 h-80 w-80 rounded-full bg-amber-500/15 blur-3xl" />
         <div className="pointer-events-none absolute -bottom-24 -left-24 h-80 w-80 rounded-full bg-orange-500/10 blur-3xl" />
 
-        <div className="relative grid items-center gap-10 lg:grid-cols-12">
-          <div className="space-y-6 lg:col-span-7">
+        <div className="relative grid items-center gap-8 lg:grid-cols-12 lg:gap-10">
+          <div className="min-w-0 space-y-6 lg:col-span-7">
             <div className="inline-flex items-center gap-2 rounded-full border border-amber-500/30 bg-amber-500/10 px-3.5 py-1 text-xs font-semibold text-amber-300">
               <Sparkles className="h-3.5 w-3.5" />
               Real-Time AI Camera Transformation
@@ -144,7 +144,7 @@ export function LandingPageSection({
           </div>
 
           {/* Visual Demo Video + Pipeline Card */}
-          <div className="space-y-4 rounded-2xl border border-white/10 bg-zinc-950/90 p-5 lg:col-span-5">
+          <div className="min-w-0 space-y-4 rounded-2xl border border-white/10 bg-zinc-950/90 p-4 sm:p-5 lg:col-span-5">
             <div className="flex items-center justify-between border-b border-white/10 pb-3">
               <span className="text-xs font-semibold uppercase tracking-wider text-amber-400">
                 Live Studio Showcase
