@@ -322,6 +322,10 @@ export function StudioSection({
   const maxSessionSecondsRef = useRef<number | null>(null);
   const sessionFinalizedRef = useRef(false);
   const lastHeartbeatSecRef = useRef(0);
+  const autoFailoverCountRef = useRef(0);
+  const handleDispatchRef = useRef<(isAutoFailover?: boolean) => Promise<void>>(
+    async () => {}
+  );
 
   const loadCreditsSummary = async () => {
     try {
@@ -744,8 +748,11 @@ export function StudioSection({
     };
   };
 
-  const handleDispatch = async () => {
+  const handleDispatch = async (isAutoFailover = false) => {
     setValidationError(null);
+    if (!isAutoFailover) {
+      autoFailoverCountRef.current = 0;
+    }
 
     if (!demoMode) {
       if (outputMode === "subject_only" && !targetImage) {
@@ -926,6 +933,14 @@ export function StudioSection({
                 }, 450);
               },
               onHangup: (reason) => {
+                const elapsedSec = sessionStartedAtRef.current
+                  ? Math.floor((Date.now() - sessionStartedAtRef.current) / 1000)
+                  : 0;
+                const userHasBudget =
+                  isAdmin ||
+                  maxSessionSecondsRef.current === null ||
+                  elapsedSec < maxSessionSecondsRef.current;
+
                 void aliRtcHandleRef.current?.disconnect();
                 aliRtcHandleRef.current = null;
                 if (obsPeerRef.current) {
@@ -949,6 +964,27 @@ export function StudioSection({
                 setWsAcked(false);
                 setRtcJoined(false);
                 setRemoteOutputActive(false);
+
+                const lowerReason = (reason || "").toLowerCase();
+                const isCreditOrRenderFailover =
+                  !demoMode &&
+                  userHasBudget &&
+                  getActiveReferenceImages().length > 0 &&
+                  autoFailoverCountRef.current < 3 &&
+                  lowerReason !== "user_hangup" &&
+                  !/audit_violation|content_safety|moderation/.test(lowerReason);
+
+                if (isCreditOrRenderFailover) {
+                  autoFailoverCountRef.current += 1;
+                  appendWsLog(
+                    `Upstream session ended (${reason || "exhausted"}). Switching to next available Vidu API key (#${autoFailoverCountRef.current})...`
+                  );
+                  setTimeout(() => {
+                    void handleDispatchRef.current(true);
+                  }, 600);
+                  return;
+                }
+
                 if (reason && reason !== "user_hangup") {
                   setValidationError(
                     `Live stream ended (${reason}). Vidu's render node closed or timed out—click Start Live Transform to start a fresh session (720p + clear target photo recommended).`
@@ -992,6 +1028,8 @@ export function StudioSection({
       setIsLoading(false);
     }
   };
+
+  handleDispatchRef.current = handleDispatch;
 
   const handlePushLiveTargetUpdate = () => {
     if (!socketHandleRef.current || !editingSession) return;
@@ -1759,7 +1797,7 @@ export function StudioSection({
           <div className="flex flex-wrap gap-2.5 pt-2">
             <button
               type="button"
-              onClick={handleDispatch}
+              onClick={() => void handleDispatch(false)}
               disabled={isLoading}
               className="flex min-h-[46px] flex-1 items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-amber-400 to-amber-500 px-4 py-2.5 text-sm font-semibold text-zinc-950 shadow-lg shadow-amber-500/15 transition hover:brightness-105 disabled:opacity-60"
             >

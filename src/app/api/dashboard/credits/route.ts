@@ -6,7 +6,10 @@ import {
 import { getSupabaseAdmin, isSupabaseConfigured } from "@/lib/supabase";
 import { getObsSessionShared } from "@/lib/obs-session-store";
 import { isResendConfigured, sendGoldstreamEmail } from "@/lib/resend";
-import { DEFAULT_VIDU_HOST } from "@/lib/vidu-docs";
+import {
+  getViduKeyByIndex,
+  resolveViduBaseHost,
+} from "@/lib/vidu-key-pool";
 import {
   ALLOWED_MODELS,
   ALLOWED_OUTPUT_MODES,
@@ -39,16 +42,17 @@ interface ViduAuthoritativeTelemetry {
 }
 
 async function fetchViduAuthoritativeTelemetry(
-  liveId: string
+  liveId: string,
+  viduKeyIndex?: number | null
 ): Promise<ViduAuthoritativeTelemetry | null> {
-  const apiKey = process.env.VIDU_API_KEY?.trim();
-  if (!apiKey || liveId.startsWith("live_edit_")) return null;
+  const keyEntry = getViduKeyByIndex(viduKeyIndex);
+  if (!keyEntry || liveId.startsWith("live_edit_")) return null;
   if (!/^[a-zA-Z0-9_-]{4,64}$/.test(liveId)) return null;
 
-  const baseHost = process.env.VIDU_API_HOST?.trim() || DEFAULT_VIDU_HOST;
+  const baseHost = resolveViduBaseHost();
   try {
     const res = await fetch(`${baseHost}/live/v1/lives/${encodeURIComponent(liveId)}`, {
-      headers: { Authorization: `Token ${apiKey}` },
+      headers: { Authorization: `Token ${keyEntry.key}` },
       cache: "no-store",
     });
     if (!res.ok) return null;
@@ -289,7 +293,7 @@ export async function POST(req: NextRequest) {
 
   const clientSec = secCheck.value;
   const authoritativeTelemetry = isFinalize
-    ? await fetchViduAuthoritativeTelemetry(liveId)
+    ? await fetchViduAuthoritativeTelemetry(liveId, obsSession?.viduKeyIndex)
     : null;
   const durationSec = Math.max(
     clientSec,

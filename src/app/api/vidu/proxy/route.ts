@@ -10,6 +10,16 @@ import { DEFAULT_VIDU_HOST } from "@/lib/vidu-docs";
 import { safePublicErrorMessage } from "@/lib/log-redaction";
 import { getGlobalStudioDefaults } from "@/lib/studio-defaults";
 import {
+  clearViduKeyExhausted,
+  getConfiguredViduKeys,
+  getOrderedViduCandidateKeys,
+  getViduKeyByIndex,
+  hasAnyViduApiKey,
+  isViduKeyCreditOrQuotaError,
+  markViduKeyExhausted,
+  type ViduPoolKeyEntry,
+} from "@/lib/vidu-key-pool";
+import {
   ALLOWED_MODELS,
   ALLOWED_RESOLUTIONS,
   validateEnum,
@@ -224,11 +234,8 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  const serverToken = process.env.VIDU_API_KEY?.trim();
-  const activeToken =
-    ctx.isAdmin && payload.customToken?.trim()
-      ? payload.customToken.trim()
-      : serverToken;
+  const hasCustomAdminToken = Boolean(ctx.isAdmin && payload.customToken?.trim());
+  const hasServerKeys = hasAnyViduApiKey();
   const userCreditBalance = ctx.profile
     ? Number(ctx.profile.credits_balance ?? 0)
     : Number(ctx.fallbackBilling?.creditsBalance ?? 0);
@@ -265,7 +272,7 @@ export async function POST(req: NextRequest) {
     (ctx.isAdmin
       ? Boolean(payload.demoMode)
       : globalDefaults.demoMode) ||
-    !activeToken ||
+    (!hasCustomAdminToken && !hasServerKeys) ||
     method === "WSS";
 
   if (useDemo) {
@@ -356,38 +363,96 @@ export async function POST(req: NextRequest) {
     }
   }
 
-  // Never forward serverToken if admin passed a customHost without their own token unless host is allowlisted
+  // Build ordered key list: admin custom token OR pinned session key (GET) OR multi-key pool
+  let keyCandidates: ViduPoolKeyEntry[];
+  if (hasCustomAdminToken && payload.customToken?.trim()) {
+    keyCandidates = [
+      {
+        index: 0,
+        label: "Custom Admin Token",
+        envName: "customToken",
+        key: payload.customToken.trim(),
+        maskedPrefix: "custom",
+      },
+    ];
+  } else if (method === "GET" && path.startsWith("/live/v1/lives/")) {
+    const queryLiveId = path.slice("/live/v1/lives/".length).split("?")[0];
+    const obsSession = queryLiveId ? await getObsSessionShared(queryLiveId) : null;
+    const allKeys = getConfiguredViduKeys();
+    const pinned = obsSession?.viduKeyIndex
+      ? getViduKeyByIndex(obsSession.viduKeyIndex)
+      : null;
+    keyCandidates = pinned
+      ? [pinned, ...allKeys.filter((k) => k.index !== pinned.index)]
+      : allKeys;
+  } else {
+    keyCandidates = await getOrderedViduCandidateKeys(baseHost);
+  }
+
   const targetUrl = `${baseHost}${path}`;
   const startedAt = Date.now();
 
   try {
-    const upstreamRes = await fetch(targetUrl, {
-      method: method === "GET" ? "GET" : "POST",
-      headers: {
-        Authorization: `Token ${activeToken}`,
-        "Content-Type": "application/json",
-      },
-      body: method === "GET" ? undefined : JSON.stringify(effectiveBody ?? {}),
-    });
+    let lastStatus = 502;
+    let lastParsedData: unknown = null;
+    let winningCandidate: ViduPoolKeyEntry | null = null;
+    const failovers: string[] = [];
 
-    const latencyMs = Date.now() - startedAt;
-    const rawText = await upstreamRes.text();
-    let parsedData: unknown = rawText;
-    try {
-      parsedData = JSON.parse(rawText);
-    } catch {
-      // Keep text response when upstream does not return JSON
+    for (let i = 0; i < keyCandidates.length; i++) {
+      const candidate = keyCandidates[i];
+      const upstreamRes = await fetch(targetUrl, {
+        method: method === "GET" ? "GET" : "POST",
+        headers: {
+          Authorization: `Token ${candidate.key}`,
+          "Content-Type": "application/json",
+        },
+        body: method === "GET" ? undefined : JSON.stringify(effectiveBody ?? {}),
+      });
+
+      const rawText = await upstreamRes.text();
+      let parsedData: unknown = rawText;
+      try {
+        parsedData = JSON.parse(rawText);
+      } catch {
+        // Keep text response when upstream does not return JSON
+      }
+
+      lastStatus = upstreamRes.status;
+      lastParsedData = parsedData;
+
+      if (upstreamRes.ok) {
+        winningCandidate = candidate;
+        if (candidate.index > 0) {
+          clearViduKeyExhausted(candidate.key);
+        }
+        break;
+      }
+
+      if (
+        candidate.index > 0 &&
+        isViduKeyCreditOrQuotaError(upstreamRes.status, parsedData)
+      ) {
+        markViduKeyExhausted(candidate.key, `HTTP ${upstreamRes.status}`);
+        failovers.push(`${candidate.label} (HTTP ${upstreamRes.status})`);
+        if (i < keyCandidates.length - 1) {
+          continue;
+        }
+      }
+
+      break;
     }
 
+    const latencyMs = Date.now() - startedAt;
     let obsAccessKey: string | undefined;
+
     if (
-      upstreamRes.ok &&
+      winningCandidate &&
       method === "POST" &&
       path.startsWith("/live/v1/streams") &&
-      parsedData &&
-      typeof parsedData === "object"
+      lastParsedData &&
+      typeof lastParsedData === "object"
     ) {
-      const dataObj = parsedData as Record<string, unknown>;
+      const dataObj = lastParsedData as Record<string, unknown>;
       const live = dataObj.live as { id?: string | number } | undefined;
       const liveId =
         live?.id !== undefined && live?.id !== null ? String(live.id) : "";
@@ -434,6 +499,8 @@ export async function POST(req: NextRequest) {
           renderUid,
           ownerClerkUserId: ctx.user?.clerkUserId,
           obsAccessKey,
+          viduKeyIndex:
+            winningCandidate.index > 0 ? winningCandidate.index : undefined,
           updatedAt: new Date().toISOString(),
         });
       }
@@ -441,13 +508,16 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json({
       mode: "live",
-      status: upstreamRes.status,
+      status: lastStatus,
       latency_ms: latencyMs,
       upstream_url: targetUrl,
       obsAccessKey,
+      viduKeyLabel: ctx.isAdmin ? winningCandidate?.label : undefined,
+      failoverHistory:
+        ctx.isAdmin && failovers.length > 0 ? failovers : undefined,
       creditBalance: userCreditBalance,
       maxSecondsRemaining: ctx.isAdmin ? null : userCreditBalance,
-      data: parsedData,
+      data: lastParsedData,
     });
   } catch (err) {
     return NextResponse.json(

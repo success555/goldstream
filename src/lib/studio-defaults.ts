@@ -4,6 +4,7 @@ import {
   isEmailAdmin,
 } from "@/lib/auth";
 import { getSupabaseAdmin, isSupabaseConfigured } from "@/lib/supabase";
+import { hasAnyViduApiKey } from "@/lib/vidu-key-pool";
 import {
   ALLOWED_MODELS,
   ALLOWED_RESOLUTIONS,
@@ -41,7 +42,7 @@ const globalDefaultsStore = globalThis as unknown as {
 };
 
 export function getFactoryStudioDefaults(): StudioDefaults {
-  const hasServerKey = Boolean(process.env.VIDU_API_KEY?.trim());
+  const hasServerKey = hasAnyViduApiKey();
   return {
     model: "vidu-s3",
     resolution: "720p",

@@ -5,30 +5,30 @@ import {
   getClientIp,
   RATE_LIMIT_RULES,
 } from "@/lib/rate-limit";
-import { DEFAULT_VIDU_HOST } from "@/lib/vidu-docs";
-import { safePublicErrorMessage } from "@/lib/log-redaction";
+import {
+  fetchViduKeyWalletSnapshot,
+  getConfiguredViduKeys,
+  resolveViduBaseHost,
+  type ViduCreditPackage,
+  type ViduRemainBucket,
+} from "@/lib/vidu-key-pool";
 
 export const dynamic = "force-dynamic";
 
-const ALLOWED_VIDU_HOSTS = new Set(["api.vidu.com", "api.vidu.cn"]);
+export type { ViduRemainBucket, ViduCreditPackage };
 
-export interface ViduRemainBucket {
-  type: string;
+export interface AdminViduKeyStatus {
+  index: number;
+  label: string;
+  envName: string;
+  maskedPrefix: string;
+  status: "active" | "exhausted" | "standby" | "error";
   creditRemain: number;
   concurrencyLimit: number;
   currentConcurrency: number;
   queueCount: number;
-}
-
-export interface ViduCreditPackage {
-  id: string;
-  name: string;
-  type: string;
-  concurrency: number;
-  creditAmount: number;
-  creditRemain: number;
-  validFrom: string | null;
   validTo: string | null;
+  error?: string;
 }
 
 export interface AdminViduCreditsResponse {
@@ -40,6 +40,8 @@ export interface AdminViduCreditsResponse {
   queueCount: number;
   remains: ViduRemainBucket[];
   packages: ViduCreditPackage[];
+  keys: AdminViduKeyStatus[];
+  activeKeyIndex: number | null;
   fetchedAt: string;
   error?: string;
 }
@@ -71,24 +73,10 @@ export async function GET(req: NextRequest) {
     );
   }
 
-  let baseHost = DEFAULT_VIDU_HOST;
-  const envHost = process.env.VIDU_API_HOST?.trim();
-  if (envHost) {
-    try {
-      const parsed = new URL(envHost);
-      if (
-        parsed.protocol === "https:" &&
-        ALLOWED_VIDU_HOSTS.has(parsed.hostname.toLowerCase())
-      ) {
-        baseHost = parsed.origin;
-      }
-    } catch {
-      // Keep default Vidu host
-    }
-  }
+  const baseHost = resolveViduBaseHost();
+  const poolKeys = getConfiguredViduKeys();
 
-  const apiKey = process.env.VIDU_API_KEY?.trim() || "";
-  if (!apiKey) {
+  if (poolKeys.length === 0) {
     return NextResponse.json(
       {
         configured: false,
@@ -99,6 +87,8 @@ export async function GET(req: NextRequest) {
         queueCount: 0,
         remains: [],
         packages: [],
+        keys: [],
+        activeKeyIndex: null,
         fetchedAt: new Date().toISOString(),
         error: "VIDU_API_KEY is not configured.",
       } satisfies AdminViduCreditsResponse,
@@ -106,117 +96,79 @@ export async function GET(req: NextRequest) {
     );
   }
 
-  try {
-    const upstreamRes = await fetch(`${baseHost}/ent/v2/credits`, {
-      method: "GET",
-      headers: {
-        Authorization: `Token ${apiKey}`,
-        "Content-Type": "application/json",
-      },
-      cache: "no-store",
-    });
+  const snapshots = await Promise.all(
+    poolKeys.map((entry) => fetchViduKeyWalletSnapshot(baseHost, entry))
+  );
 
-    const data = (await upstreamRes.json().catch(() => ({}))) as {
-      remains?: Array<Record<string, unknown>>;
-      packages?: Array<Record<string, unknown>>;
-      message?: string;
-      reason?: string;
-    };
+  // Pick the first key with positive credits as the currently active key
+  const activeSnapshot =
+    snapshots.find((s) => s.ok && s.creditRemain > 0) ?? null;
 
-    if (!upstreamRes.ok) {
-      return NextResponse.json(
-        {
-          configured: true,
-          host: baseHost,
-          totalCreditRemain: 0,
-          concurrencyLimit: 0,
-          currentConcurrency: 0,
-          queueCount: 0,
-          remains: [],
-          packages: [],
-          fetchedAt: new Date().toISOString(),
-          error:
-            (typeof data.message === "string" && data.message) ||
-            (typeof data.reason === "string" && data.reason) ||
-            `Vidu API returned HTTP ${upstreamRes.status}`,
-        } satisfies AdminViduCreditsResponse,
-        { headers: { "Cache-Control": "no-store, max-age=0" } }
-      );
+  const keys: AdminViduKeyStatus[] = snapshots.map((s) => {
+    let status: AdminViduKeyStatus["status"] = "standby";
+    if (!s.ok) {
+      status = s.exhaustedCooldown ? "exhausted" : "error";
+    } else if (s.creditRemain <= 0) {
+      status = "exhausted";
+    } else if (activeSnapshot && s.index === activeSnapshot.index) {
+      status = "active";
+    } else {
+      status = "standby";
     }
 
-    const remains: ViduRemainBucket[] = Array.isArray(data.remains)
-      ? data.remains.map((r) => ({
-          type: String(r.type || "metered"),
-          creditRemain: Math.max(0, Number(r.credit_remain ?? 0) || 0),
-          concurrencyLimit: Math.max(
-            0,
-            Number(r.concurrency_limit ?? 0) || 0
-          ),
-          currentConcurrency: Math.max(
-            0,
-            Number(r.current_concurrency ?? 0) || 0
-          ),
-          queueCount: Math.max(0, Number(r.queue_count ?? 0) || 0),
-        }))
-      : [];
+    const earliestValidTo =
+      s.packages.find((p) => Boolean(p.validTo))?.validTo ?? null;
 
-    const packages: ViduCreditPackage[] = Array.isArray(data.packages)
-      ? data.packages.map((p) => ({
-          id: String(p.id || ""),
-          name: String(p.name || "Credit Package"),
-          type: String(p.type || "metered"),
-          concurrency: Math.max(0, Number(p.concurrency ?? 0) || 0),
-          creditAmount: Math.max(0, Number(p.credit_amount ?? 0) || 0),
-          creditRemain: Math.max(0, Number(p.credit_remain ?? 0) || 0),
-          validFrom: p.valid_from ? String(p.valid_from) : null,
-          validTo: p.valid_to ? String(p.valid_to) : null,
-        }))
-      : [];
+    return {
+      index: s.index,
+      label: s.label,
+      envName: s.envName,
+      maskedPrefix: s.maskedPrefix,
+      status,
+      creditRemain: s.creditRemain,
+      concurrencyLimit: s.concurrencyLimit,
+      currentConcurrency: s.currentConcurrency,
+      queueCount: s.queueCount,
+      validTo: earliestValidTo,
+      error: s.error,
+    };
+  });
 
-    const sumFromRemains = remains.reduce((s, r) => s + r.creditRemain, 0);
-    const sumFromPackages = packages.reduce((s, p) => s + p.creditRemain, 0);
-    const totalCreditRemain =
-      remains.length > 0 ? sumFromRemains : sumFromPackages;
+  const totalCreditRemain = snapshots.reduce(
+    (sum, s) => sum + (s.ok ? s.creditRemain : 0),
+    0
+  );
+  const concurrencyLimit = snapshots.reduce(
+    (max, s) => Math.max(max, s.concurrencyLimit),
+    0
+  );
+  const currentConcurrency = snapshots.reduce(
+    (sum, s) => sum + s.currentConcurrency,
+    0
+  );
+  const queueCount = snapshots.reduce((sum, s) => sum + s.queueCount, 0);
+  const remains = snapshots.flatMap((s) => s.remains);
+  const packages = snapshots.flatMap((s) => s.packages);
 
-    const concurrencyLimit = remains.reduce(
-      (max, r) => Math.max(max, r.concurrencyLimit),
-      0
-    );
-    const currentConcurrency = remains.reduce(
-      (s, r) => s + r.currentConcurrency,
-      0
-    );
-    const queueCount = remains.reduce((s, r) => s + r.queueCount, 0);
+  const allFailed = snapshots.every((s) => !s.ok);
 
-    return NextResponse.json(
-      {
-        configured: true,
-        host: baseHost,
-        totalCreditRemain,
-        concurrencyLimit,
-        currentConcurrency,
-        queueCount,
-        remains,
-        packages,
-        fetchedAt: new Date().toISOString(),
-      } satisfies AdminViduCreditsResponse,
-      { headers: { "Cache-Control": "no-store, max-age=0" } }
-    );
-  } catch (err) {
-    return NextResponse.json(
-      {
-        configured: true,
-        host: baseHost,
-        totalCreditRemain: 0,
-        concurrencyLimit: 0,
-        currentConcurrency: 0,
-        queueCount: 0,
-        remains: [],
-        packages: [],
-        fetchedAt: new Date().toISOString(),
-        error: safePublicErrorMessage(err, "Failed to query Vidu API credits."),
-      } satisfies AdminViduCreditsResponse,
-      { headers: { "Cache-Control": "no-store, max-age=0" } }
-    );
-  }
+  return NextResponse.json(
+    {
+      configured: true,
+      host: baseHost,
+      totalCreditRemain,
+      concurrencyLimit,
+      currentConcurrency,
+      queueCount,
+      remains,
+      packages,
+      keys,
+      activeKeyIndex: activeSnapshot?.index ?? null,
+      fetchedAt: new Date().toISOString(),
+      error: allFailed
+        ? snapshots[0]?.error || "Failed to query Vidu API wallets."
+        : undefined,
+    } satisfies AdminViduCreditsResponse,
+    { headers: { "Cache-Control": "no-store, max-age=0" } }
+  );
 }

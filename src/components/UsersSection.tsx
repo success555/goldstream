@@ -981,10 +981,40 @@ export function UsersSection({
               <p className="mt-0.5 text-[10px] text-emerald-200/80">
                 Slots: {viduWallet?.currentConcurrency ?? 0}/
                 {viduWallet?.concurrencyLimit ?? 0}
+                {viduWallet?.keys && viduWallet.keys.length > 1
+                  ? ` • ${viduWallet.keys.length} keys`
+                  : ""}
                 {(viduWallet?.packages?.[0]?.validTo &&
                   ` • Exp ${new Date(viduWallet.packages[0].validTo).toLocaleDateString()}`) ||
                   ""}
               </p>
+              {viduWallet?.keys && viduWallet.keys.length > 0 && (
+                <div className="mt-2 space-y-1 border-t border-emerald-500/20 pt-1.5">
+                  {viduWallet.keys.map((k) => (
+                    <div
+                      key={`${k.index}-${k.maskedPrefix}`}
+                      className="flex items-center justify-between gap-1 text-[10px]"
+                    >
+                      <span className="truncate font-mono text-zinc-300">
+                        {k.label}
+                      </span>
+                      <span
+                        className={`rounded px-1.5 py-0.5 font-mono font-semibold ${
+                          k.status === "active"
+                            ? "bg-emerald-500/20 text-emerald-300"
+                            : k.status === "standby"
+                            ? "bg-sky-500/20 text-sky-300"
+                            : "bg-rose-500/20 text-rose-300"
+                        }`}
+                      >
+                        {k.status === "exhausted" || k.status === "error"
+                          ? k.status.toUpperCase()
+                          : `${k.creditRemain.toLocaleString()} (${k.status})`}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
               {viduWallet &&
                 viduWallet.totalCreditRemain < userTotals.totalWalletCredits && (
                   <p className="mt-1 text-[10px] font-semibold text-amber-300">

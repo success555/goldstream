@@ -15,12 +15,13 @@ export interface ObsSessionState {
   obsNeedsOffer?: boolean;
   ownerClerkUserId?: string;
   obsAccessKey?: string;
+  viduKeyIndex?: number;
   updatedAt: string;
 }
 
 export type PublicObsSessionState = Omit<
   ObsSessionState,
-  "ownerClerkUserId" | "obsAccessKey"
+  "ownerClerkUserId" | "obsAccessKey" | "viduKeyIndex"
 >;
 
 const globalForObs = globalThis as unknown as {
@@ -56,6 +57,7 @@ export function toPublicObsSession(
   const {
     ownerClerkUserId: _owner,
     obsAccessKey: _key,
+    viduKeyIndex: _viduKeyIndex,
     ...safeFields
   } = session;
   return safeFields;
@@ -68,6 +70,7 @@ export function setObsSession(state: ObsSessionState): ObsSessionState {
     ownerClerkUserId: state.ownerClerkUserId ?? existing?.ownerClerkUserId,
     obsAccessKey:
       state.obsAccessKey ?? existing?.obsAccessKey ?? generateObsAccessKey(),
+    viduKeyIndex: state.viduKeyIndex ?? existing?.viduKeyIndex,
   };
   sessionMap.set(state.liveId, merged);
   return merged;
@@ -183,6 +186,7 @@ export async function setObsSessionShared(
     ownerClerkUserId: state.ownerClerkUserId ?? existing?.ownerClerkUserId,
     obsAccessKey:
       state.obsAccessKey ?? existing?.obsAccessKey ?? generateObsAccessKey(),
+    viduKeyIndex: state.viduKeyIndex ?? existing?.viduKeyIndex,
     updatedAt: state.updatedAt || new Date().toISOString(),
   };
   sessionMap.set(state.liveId, merged);

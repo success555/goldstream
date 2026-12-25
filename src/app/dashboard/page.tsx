@@ -4,12 +4,13 @@ import { getGoldstreamSessionContext } from "@/lib/auth";
 import { isSupabaseConfigured } from "@/lib/supabase";
 import { isResendConfigured } from "@/lib/resend";
 import { DEFAULT_VIDU_HOST } from "@/lib/vidu-docs";
+import { hasAnyViduApiKey } from "@/lib/vidu-key-pool";
 
 export const dynamic = "force-dynamic";
 
 export default async function DashboardPage() {
   const ctx = await getGoldstreamSessionContext();
-  const hasViduKey = ctx.signedIn && Boolean(process.env.VIDU_API_KEY?.trim());
+  const hasViduKey = ctx.signedIn && hasAnyViduApiKey();
   const viduHost = ctx.isAdmin
     ? process.env.VIDU_API_HOST?.trim() || DEFAULT_VIDU_HOST
     : DEFAULT_VIDU_HOST;
