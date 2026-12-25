@@ -15,6 +15,7 @@ import {
   ALLOWED_MODELS,
   ALLOWED_RESOLUTIONS,
   validateEnum,
+  validateSafeText,
 } from "@/lib/validation";
 
 export const runtime = "nodejs";
@@ -68,6 +69,8 @@ export async function PUT(req: Request) {
     model?: unknown;
     resolution?: unknown;
     demoMode?: unknown;
+    enhancePrompt?: unknown;
+    customPrompt?: unknown;
     reset?: unknown;
   };
   try {
@@ -132,9 +135,32 @@ export async function PUT(req: Request) {
     patch.demoMode = body.demoMode;
   }
 
+  if (body.enhancePrompt !== undefined) {
+    if (typeof body.enhancePrompt !== "boolean") {
+      return NextResponse.json(
+        { error: "enhancePrompt must be a boolean." },
+        { status: 400 }
+      );
+    }
+    patch.enhancePrompt = body.enhancePrompt;
+  }
+
+  if (body.customPrompt !== undefined) {
+    const pRes = validateSafeText(body.customPrompt, "customPrompt", {
+      maxLength: 2000,
+    });
+    if (!pRes.ok) {
+      return NextResponse.json({ error: pRes.error }, { status: 400 });
+    }
+    patch.customPrompt = pRes.value;
+  }
+
   if (Object.keys(patch).length === 0) {
     return NextResponse.json(
-      { error: "Provide at least one setting (model, resolution, or demoMode)." },
+      {
+        error:
+          "Provide at least one setting (model, resolution, demoMode, enhancePrompt, or customPrompt).",
+      },
       { status: 400 }
     );
   }

@@ -10,12 +10,15 @@ import {
   AlertCircle,
 } from "lucide-react";
 
+export type CameraQualityPreset = "balanced" | "hd";
+
 export interface CameraStreamState {
   active: boolean;
   stream: MediaStream | null;
   deviceLabel: string;
   resolutionLabel: string;
   micEnabled: boolean;
+  qualityPreset: CameraQualityPreset;
 }
 
 interface CameraSourceInputProps {
@@ -30,8 +33,10 @@ export function CameraSourceInput({
   const [active, setActive] = useState(false);
   const [facingMode, setFacingMode] = useState<"user" | "environment">("user");
   const [micEnabled, setMicEnabled] = useState(true);
+  const [qualityPreset, setQualityPreset] =
+    useState<CameraQualityPreset>("balanced");
   const [deviceLabel, setDeviceLabel] = useState("System Default Camera");
-  const [resolutionLabel, setResolutionLabel] = useState("1280×720");
+  const [resolutionLabel, setResolutionLabel] = useState("854×480 @ 24fps");
   const [error, setError] = useState<string | null>(null);
 
   const streamRef = useRef<MediaStream | null>(null);
@@ -52,6 +57,7 @@ export function CameraSourceInput({
       deviceLabel,
       resolutionLabel,
       micEnabled,
+      qualityPreset,
     });
   };
 
@@ -74,7 +80,10 @@ export function CameraSourceInput({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const startCamera = async (nextFacing: "user" | "environment" = facingMode) => {
+  const startCamera = async (
+    nextFacing: "user" | "environment" = facingMode,
+    nextPreset: CameraQualityPreset = qualityPreset
+  ) => {
     setError(null);
     if (!navigator?.mediaDevices?.getUserMedia) {
       setError(
@@ -88,12 +97,14 @@ export function CameraSourceInput({
       streamRef.current = null;
     }
 
+    const isHd = nextPreset === "hd";
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
         video: {
           facingMode: nextFacing,
-          width: { ideal: 1280 },
-          height: { ideal: 720 },
+          width: { ideal: isHd ? 1280 : 854 },
+          height: { ideal: isHd ? 720 : 480 },
+          frameRate: { ideal: isHd ? 30 : 24, max: 30 },
         },
         audio: micEnabled
           ? {
@@ -112,8 +123,12 @@ export function CameraSourceInput({
         : "System Default Camera";
       const resText =
         settings?.width && settings?.height
-          ? `${settings.width}×${settings.height}`
-          : "720p";
+          ? `${settings.width}×${settings.height} @ ${
+              Math.round(settings.frameRate || (isHd ? 30 : 24))
+            }fps`
+          : isHd
+          ? "720p30"
+          : "480p24";
 
       setDeviceLabel(label);
       setResolutionLabel(resText);
@@ -129,6 +144,7 @@ export function CameraSourceInput({
         deviceLabel: label,
         resolutionLabel: resText,
         micEnabled,
+        qualityPreset: nextPreset,
       });
     } catch (err) {
       setError(
@@ -143,7 +159,24 @@ export function CameraSourceInput({
     const next = facingMode === "user" ? "environment" : "user";
     setFacingMode(next);
     if (active) {
-      void startCamera(next);
+      void startCamera(next, qualityPreset);
+    }
+  };
+
+  const handleQualityPresetChange = (nextPreset: CameraQualityPreset) => {
+    setQualityPreset(nextPreset);
+    if (active) {
+      void startCamera(facingMode, nextPreset);
+    } else {
+      onStreamChange({
+        active: false,
+        stream: null,
+        deviceLabel,
+        resolutionLabel:
+          nextPreset === "hd" ? "1280×720 @ 30fps" : "854×480 @ 24fps",
+        micEnabled,
+        qualityPreset: nextPreset,
+      });
     }
   };
 
@@ -161,19 +194,48 @@ export function CameraSourceInput({
         deviceLabel,
         resolutionLabel,
         micEnabled: nextMic,
+        qualityPreset,
       });
     }
   };
 
   return (
     <div className="space-y-2">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-1.5">
         <label className="block text-xs font-medium text-zinc-300">
           Source Video (Device Default Camera)
         </label>
-        <span className="rounded bg-amber-500/10 px-2 py-0.5 font-mono text-[10px] text-amber-300">
-          {active ? resolutionLabel : "Default Cam"}
-        </span>
+        <div className="flex items-center gap-1.5">
+          <div className="inline-flex rounded-md border border-white/10 bg-zinc-950 p-0.5 text-[10px]">
+            <button
+              type="button"
+              onClick={() => handleQualityPresetChange("balanced")}
+              title="Low-PC Smooth Mode (480p @ 24fps) — saves CPU & keeps blinks/lip sync steady on any laptop"
+              className={`rounded px-1.5 py-0.5 font-semibold transition ${
+                qualityPreset === "balanced"
+                  ? "bg-amber-500 text-zinc-950"
+                  : "text-zinc-400 hover:text-zinc-200"
+              }`}
+            >
+              Low-PC 480p24
+            </button>
+            <button
+              type="button"
+              onClick={() => handleQualityPresetChange("hd")}
+              title="HD Input Mode (720p @ 30fps) — for fast PCs & strong internet"
+              className={`rounded px-1.5 py-0.5 font-semibold transition ${
+                qualityPreset === "hd"
+                  ? "bg-amber-500 text-zinc-950"
+                  : "text-zinc-400 hover:text-zinc-200"
+              }`}
+            >
+              HD 720p30
+            </button>
+          </div>
+          <span className="rounded bg-amber-500/10 px-2 py-0.5 font-mono text-[10px] text-amber-300">
+            {active ? resolutionLabel : "Default Cam"}
+          </span>
+        </div>
       </div>
 
       <div className="rounded-xl border border-white/10 bg-zinc-950 p-3">

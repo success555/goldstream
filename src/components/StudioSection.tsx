@@ -97,11 +97,11 @@ interface ProxyResult {
 
 const DEFAULT_PROMPTS: Record<OutputMode, string> = {
   subject_and_bg:
-    "Completely replace the person on camera with the exact person in <Image1> (1:1 identical face, facial features, skin tone, hair, and outfit) and completely replace the background with the completely static, motionless background in <Image2>, strictly mirroring the camera speaker's real-time lip sync, mouth talking movements, facial expressions, head poses, and hand gestures while keeping <Image2> completely locked and stationary.",
+    "Replace the camera person 1:1 with the exact person in <Image1> — identical face, eye shape, nose, jawline, hair, clothing, and seamless skin tone matched cleanly across the face, forehead, ears, neck, throat, wrists, and hands with zero camera skin bleed-through. Replace the scene completely with the static, locked background in <Image2>. Drive <Image1>'s face and body strictly from the camera: accurate real-time talking lip sync, teeth and mouth articulation, natural eye blinks, smooth head turns, and clean five-fingered hand gestures with crisp studio detail.",
   subject_only:
-    "Completely replace the person on camera with the exact person in <Image1> (1:1 identical face, facial features, skin tone, hair, and outfit), strictly mirroring the camera speaker's real-time lip sync, mouth talking movements, facial expressions, head poses, and hand gestures.",
+    "Replace the camera person 1:1 with the exact person in <Image1> — identical face, eye shape, nose, jawline, hair, clothing, and seamless skin tone matched cleanly across the face, forehead, ears, neck, throat, wrists, and hands with zero camera skin bleed-through. Drive <Image1>'s face and body strictly from the camera: accurate real-time talking lip sync, teeth and mouth articulation, natural eye blinks, smooth head turns, and clean five-fingered hand gestures with crisp studio detail.",
   background_only:
-    "Keep the exact person on camera in the foreground with their exact real-time talking lip sync, mouth movements, and facial expressions preserved, and completely replace only the background behind them with the completely static, motionless background in <Image1> locked with zero motion.",
+    "Keep the exact person on camera in the foreground with their exact identity, skin tone, real-time talking lip sync, eye blinks, head turns, and hand gestures preserved naturally, and completely replace only the background behind them with the completely static, motionless background in <Image1> locked with zero movement.",
 };
 
 const STATIC_BG_CONSTRAINT =
@@ -157,6 +157,9 @@ export function StudioSection({
   const [resolution, setResolution] = useState<string>(
     globalDefaults?.resolution ?? "720p"
   );
+  const [enhancePrompt, setEnhancePrompt] = useState<boolean>(
+    Boolean(globalDefaults?.enhancePrompt ?? false)
+  );
   const [savingGlobalDefaults, setSavingGlobalDefaults] = useState(false);
   const [presetSavedFeedback, setPresetSavedFeedback] = useState(false);
   const [globalDefaultsNotice, setGlobalDefaultsNotice] = useState<{
@@ -168,14 +171,27 @@ export function StudioSection({
     if (!globalDefaults) return;
     setModel(globalDefaults.model);
     setResolution(globalDefaults.resolution);
+    setEnhancePrompt(Boolean(globalDefaults.enhancePrompt ?? false));
+    if (globalDefaults.customPrompt?.trim()) {
+      setPrompt(globalDefaults.customPrompt.trim());
+    }
   }, [globalDefaults]);
+
+  const trimmedPrompt = prompt.trim();
+  const isUsingCustomPrompt = Boolean(
+    trimmedPrompt &&
+      !Object.values(DEFAULT_PROMPTS).some((preset) => preset === trimmedPrompt)
+  );
+  const effectiveCustomPrompt = isUsingCustomPrompt ? trimmedPrompt : "";
 
   const hasUnsavedGlobalDefaults = Boolean(
     isAdmin &&
       globalDefaults &&
       (model !== globalDefaults.model ||
         resolution !== globalDefaults.resolution ||
-        demoMode !== globalDefaults.demoMode)
+        demoMode !== globalDefaults.demoMode ||
+        enhancePrompt !== Boolean(globalDefaults.enhancePrompt ?? false) ||
+        effectiveCustomPrompt !== (globalDefaults.customPrompt?.trim() || ""))
   );
 
   const handleModelChange = (nextModel: "vidu-s3" | "vidu-s2") => {
@@ -203,6 +219,8 @@ export function StudioSection({
                 model,
                 resolution,
                 demoMode,
+                enhancePrompt,
+                customPrompt: effectiveCustomPrompt,
               }
         ),
       });
@@ -221,6 +239,8 @@ export function StudioSection({
       setModel(saved.model);
       setResolution(saved.resolution);
       setDemoMode?.(Boolean(saved.demoMode));
+      setEnhancePrompt(Boolean(saved.enhancePrompt ?? false));
+      setPrompt(saved.customPrompt?.trim() || DEFAULT_PROMPTS[outputMode]);
       onGlobalDefaultsSaved?.(saved);
       setGlobalDefaultsNotice({
         ok: true,
@@ -229,7 +249,7 @@ export function StudioSection({
             ? data.warning
             : `Default saved for all users: ${saved.model} • ${saved.resolution} • ${
                 saved.demoMode ? "DEMO" : "LIVE"
-              }`,
+              } • ${saved.enhancePrompt ? "Auto-Rewrite" : "Strict Prompt"}`,
       });
     } catch {
       setGlobalDefaultsNotice({
@@ -245,8 +265,9 @@ export function StudioSection({
     active: false,
     stream: null,
     deviceLabel: "System Default Camera",
-    resolutionLabel: "1280×720",
+    resolutionLabel: "854×480 @ 24fps",
     micEnabled: true,
+    qualityPreset: "balanced",
   });
 
   const [editingSession, setEditingSession] = useState<ViduStreamSessionInfo | null>(
@@ -263,7 +284,8 @@ export function StudioSection({
     sendConfigUpdate: (
       nextPrompt: string,
       images: string[],
-      nextModel?: "vidu-s3" | "vidu-s2"
+      nextModel?: "vidu-s3" | "vidu-s2",
+      enhance?: boolean
     ) => void;
     close: () => void;
   } | null>(null);
@@ -712,7 +734,7 @@ export function StudioSection({
       model: "vidu-s3",
       prompt: effectivePrompt,
       images: activeImages,
-      enhance: true,
+      enhance: enhancePrompt,
       managed_rtc: { provider: "artc" },
       resolution: resolution === "540p" ? "720p" : resolution,
     };
@@ -855,6 +877,7 @@ export function StudioSection({
                     localVideoEl: sourceStageVideoRef.current,
                     remoteVideoEl: outputVideoRef.current,
                     publishAudio: cameraState.micEnabled,
+                    captureProfile: cameraState.qualityPreset,
                     onLog: appendWsLog,
                     onJoined: () => setRtcJoined(true),
                     onRemoteVideoActive: () => {
@@ -970,7 +993,8 @@ export function StudioSection({
     socketHandleRef.current.sendConfigUpdate(
       getEffectivePrompt(),
       getActiveReferenceImages(),
-      model
+      model,
+      enhancePrompt
     );
     void syncObsDisplayState(editingSession.liveId, true, editingSession);
   };
@@ -1347,7 +1371,7 @@ export function StudioSection({
 
           {isAdmin && showAdminStreamControls && (
             <>
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
                 <div>
                   <label className="mb-1 block text-xs font-medium text-zinc-300">
                     Model
@@ -1392,6 +1416,20 @@ export function StudioSection({
                     <option value="demo">DEMO</option>
                   </select>
                 </div>
+
+                <div>
+                  <label className="mb-1 block text-xs font-medium text-zinc-300">
+                    Prompt Enforcement
+                  </label>
+                  <select
+                    value={enhancePrompt ? "rewrite" : "strict"}
+                    onChange={(e) => setEnhancePrompt(e.target.value === "rewrite")}
+                    className="w-full rounded-xl border border-white/10 bg-zinc-950 px-3 py-2.5 text-sm text-white focus:border-amber-500/60 focus:outline-none"
+                  >
+                    <option value="strict">Strict Literal (Recommended)</option>
+                    <option value="rewrite">Vidu Auto-Rewrite</option>
+                  </select>
+                </div>
               </div>
 
               <div className="rounded-xl border border-amber-500/25 bg-amber-500/5 p-3">
@@ -1406,7 +1444,8 @@ export function StudioSection({
                       <span className="font-mono text-zinc-200">
                         {globalDefaults?.model ?? "vidu-s3"} •{" "}
                         {globalDefaults?.resolution ?? "720p"} •{" "}
-                        {(globalDefaults?.demoMode ?? demoMode) ? "DEMO" : "LIVE"}
+                        {(globalDefaults?.demoMode ?? demoMode) ? "DEMO" : "LIVE"} •{" "}
+                        {globalDefaults?.enhancePrompt ? "Auto-Rewrite" : "Strict Prompt"}
                       </span>
                     </p>
                   </div>

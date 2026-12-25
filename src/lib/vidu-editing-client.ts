@@ -128,7 +128,8 @@ export function connectViduEditingSocket(
   sendConfigUpdate: (
     prompt: string,
     images: string[],
-    model?: "vidu-s3" | "vidu-s2"
+    model?: "vidu-s3" | "vidu-s2",
+    enhance?: boolean
   ) => void;
   close: () => void;
 } {
@@ -327,7 +328,12 @@ export function connectViduEditingSocket(
   openSocket(session.wsUrl);
 
   return {
-    sendConfigUpdate: (prompt, images, model = "vidu-s3") => {
+    sendConfigUpdate: (
+      prompt,
+      images,
+      model = "vidu-s3",
+      enhance = false
+    ) => {
       if (!ws || ws.readyState !== WebSocket.OPEN) return;
       seqId += 1;
       if (model === "vidu-s3") {
@@ -341,7 +347,7 @@ export function connectViduEditingSocket(
               editing: {
                 prompt,
                 images,
-                enhance: true,
+                enhance,
               },
             },
           })

@@ -162,6 +162,7 @@ export async function connectAliRtcEditingStream(params: {
   localVideoEl: HTMLVideoElement | null;
   remoteVideoEl: HTMLVideoElement | null;
   publishAudio?: boolean;
+  captureProfile?: "balanced" | "hd";
   onLog: (msg: string) => void;
   onJoined: () => void;
   onRemoteVideoActive: (uid: string) => void;
@@ -296,13 +297,14 @@ export async function connectAliRtcEditingStream(params: {
   params.onLog("AliRTC channel joined.");
   params.onJoined();
 
+  const isHdCapture = params.captureProfile === "hd";
   try {
     await engine.setCameraCapturerConfiguration?.({
-      width: 1280,
-      height: 720,
-      frameRate: 30,
-      maxSendFrameRate: 30,
-      bitrate: 2000,
+      width: isHdCapture ? 1280 : 854,
+      height: isHdCapture ? 720 : 480,
+      frameRate: isHdCapture ? 30 : 24,
+      maxSendFrameRate: isHdCapture ? 30 : 24,
+      bitrate: isHdCapture ? 2000 : 1100,
     });
     await engine.setCameraCapturerContentHint?.("motion");
   } catch {
@@ -319,7 +321,11 @@ export async function connectAliRtcEditingStream(params: {
     await engine.startPreview?.(1);
   }
   await engine.publishLocalVideoStream?.(true);
-  params.onLog("Publishing 720p30 default camera video to Vidu S3-Editing...");
+  params.onLog(
+    isHdCapture
+      ? "Publishing 720p30 HD camera video to Vidu S3-Editing..."
+      : "Publishing 480p24 Low-PC Smooth camera video to Vidu S3-Editing..."
+  );
 
   if (params.publishAudio !== false) {
     try {

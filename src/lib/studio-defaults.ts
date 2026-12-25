@@ -8,6 +8,7 @@ import {
   ALLOWED_MODELS,
   ALLOWED_RESOLUTIONS,
   validateEnum,
+  validateSafeText,
 } from "@/lib/validation";
 
 export type StudioModel = (typeof ALLOWED_MODELS)[number];
@@ -17,6 +18,8 @@ export interface StudioDefaults {
   model: StudioModel;
   resolution: StudioResolution;
   demoMode: boolean;
+  enhancePrompt: boolean;
+  customPrompt?: string;
   updatedAt?: string;
 }
 
@@ -43,6 +46,8 @@ export function getFactoryStudioDefaults(): StudioDefaults {
     model: "vidu-s3",
     resolution: "720p",
     demoMode: !hasServerKey,
+    enhancePrompt: false,
+    customPrompt: "",
   };
 }
 
@@ -70,6 +75,19 @@ export function sanitizeStudioDefaults(
   const demoMode =
     typeof raw?.demoMode === "boolean" ? raw.demoMode : fallback.demoMode;
 
+  const enhancePrompt =
+    typeof raw?.enhancePrompt === "boolean"
+      ? raw.enhancePrompt
+      : fallback.enhancePrompt;
+
+  let customPrompt = fallback.customPrompt?.trim() || "";
+  if (typeof raw?.customPrompt === "string") {
+    const promptCheck = validateSafeText(raw.customPrompt, "customPrompt", {
+      maxLength: 2000,
+    });
+    customPrompt = promptCheck.ok ? promptCheck.value : "";
+  }
+
   const updatedAt =
     typeof raw?.updatedAt === "string" && raw.updatedAt.trim()
       ? raw.updatedAt.trim()
@@ -79,6 +97,8 @@ export function sanitizeStudioDefaults(
     model,
     resolution,
     demoMode,
+    enhancePrompt,
+    ...(customPrompt ? { customPrompt } : {}),
     ...(updatedAt ? { updatedAt } : {}),
   };
 }

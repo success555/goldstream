@@ -241,17 +241,24 @@ export async function POST(req: NextRequest) {
 
   if (
     effectiveBody &&
-    !ctx.isAdmin &&
     method === "POST" &&
     path.startsWith("/live/v1/streams")
   ) {
-    effectiveBody.model = globalDefaults.model;
-    effectiveBody.resolution =
-      globalDefaults.model === "vidu-s3" &&
-      (globalDefaults.resolution === "480p" ||
-        globalDefaults.resolution === "540p")
-        ? "720p"
-        : globalDefaults.resolution;
+    if (!ctx.isAdmin) {
+      effectiveBody.model = globalDefaults.model;
+      effectiveBody.resolution =
+        globalDefaults.model === "vidu-s3" &&
+        (globalDefaults.resolution === "480p" ||
+          globalDefaults.resolution === "540p")
+          ? "720p"
+          : globalDefaults.resolution;
+      effectiveBody.enhance = Boolean(globalDefaults.enhancePrompt ?? false);
+      if (globalDefaults.customPrompt?.trim()) {
+        effectiveBody.prompt = globalDefaults.customPrompt.trim();
+      }
+    } else if (effectiveBody.enhance === undefined) {
+      effectiveBody.enhance = Boolean(globalDefaults.enhancePrompt ?? false);
+    }
   }
 
   const useDemo =
