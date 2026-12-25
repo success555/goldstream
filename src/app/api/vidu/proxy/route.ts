@@ -252,12 +252,12 @@ export async function POST(req: NextRequest) {
           globalDefaults.resolution === "540p")
           ? "720p"
           : globalDefaults.resolution;
-      effectiveBody.enhance = Boolean(globalDefaults.enhancePrompt ?? false);
+      effectiveBody.enhance = Boolean(globalDefaults.enhancePrompt ?? true);
       if (globalDefaults.customPrompt?.trim()) {
         effectiveBody.prompt = globalDefaults.customPrompt.trim();
       }
     } else if (effectiveBody.enhance === undefined) {
-      effectiveBody.enhance = Boolean(globalDefaults.enhancePrompt ?? false);
+      effectiveBody.enhance = Boolean(globalDefaults.enhancePrompt ?? true);
     }
   }
 

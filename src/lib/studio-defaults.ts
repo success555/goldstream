@@ -46,7 +46,7 @@ export function getFactoryStudioDefaults(): StudioDefaults {
     model: "vidu-s3",
     resolution: "720p",
     demoMode: !hasServerKey,
-    enhancePrompt: false,
+    enhancePrompt: true,
     customPrompt: "",
   };
 }

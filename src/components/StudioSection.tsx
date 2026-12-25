@@ -158,7 +158,7 @@ export function StudioSection({
     globalDefaults?.resolution ?? "720p"
   );
   const [enhancePrompt, setEnhancePrompt] = useState<boolean>(
-    Boolean(globalDefaults?.enhancePrompt ?? false)
+    Boolean(globalDefaults?.enhancePrompt ?? true)
   );
   const [savingGlobalDefaults, setSavingGlobalDefaults] = useState(false);
   const [presetSavedFeedback, setPresetSavedFeedback] = useState(false);
@@ -171,7 +171,7 @@ export function StudioSection({
     if (!globalDefaults) return;
     setModel(globalDefaults.model);
     setResolution(globalDefaults.resolution);
-    setEnhancePrompt(Boolean(globalDefaults.enhancePrompt ?? false));
+    setEnhancePrompt(Boolean(globalDefaults.enhancePrompt ?? true));
     if (globalDefaults.customPrompt?.trim()) {
       setPrompt(globalDefaults.customPrompt.trim());
     }
@@ -190,7 +190,7 @@ export function StudioSection({
       (model !== globalDefaults.model ||
         resolution !== globalDefaults.resolution ||
         demoMode !== globalDefaults.demoMode ||
-        enhancePrompt !== Boolean(globalDefaults.enhancePrompt ?? false) ||
+        enhancePrompt !== Boolean(globalDefaults.enhancePrompt ?? true) ||
         effectiveCustomPrompt !== (globalDefaults.customPrompt?.trim() || ""))
   );
 
@@ -239,7 +239,7 @@ export function StudioSection({
       setModel(saved.model);
       setResolution(saved.resolution);
       setDemoMode?.(Boolean(saved.demoMode));
-      setEnhancePrompt(Boolean(saved.enhancePrompt ?? false));
+      setEnhancePrompt(Boolean(saved.enhancePrompt ?? true));
       setPrompt(saved.customPrompt?.trim() || DEFAULT_PROMPTS[outputMode]);
       onGlobalDefaultsSaved?.(saved);
       setGlobalDefaultsNotice({
@@ -1426,8 +1426,8 @@ export function StudioSection({
                     onChange={(e) => setEnhancePrompt(e.target.value === "rewrite")}
                     className="w-full rounded-xl border border-white/10 bg-zinc-950 px-3 py-2.5 text-sm text-white focus:border-amber-500/60 focus:outline-none"
                   >
-                    <option value="strict">Strict Literal (Recommended)</option>
-                    <option value="rewrite">Vidu Auto-Rewrite</option>
+                    <option value="rewrite">Vidu Auto-Rewrite (Recommended)</option>
+                    <option value="strict">Strict Literal</option>
                   </select>
                 </div>
               </div>
@@ -1445,7 +1445,7 @@ export function StudioSection({
                         {globalDefaults?.model ?? "vidu-s3"} •{" "}
                         {globalDefaults?.resolution ?? "720p"} •{" "}
                         {(globalDefaults?.demoMode ?? demoMode) ? "DEMO" : "LIVE"} •{" "}
-                        {globalDefaults?.enhancePrompt ? "Auto-Rewrite" : "Strict Prompt"}
+                        {globalDefaults?.enhancePrompt !== false ? "Auto-Rewrite" : "Strict Prompt"}
                       </span>
                     </p>
                   </div>

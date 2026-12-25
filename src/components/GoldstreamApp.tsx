@@ -80,7 +80,7 @@ export function GoldstreamApp({
     model: "vidu-s3",
     resolution: "720p",
     demoMode: !initialViduHasKey,
-    enhancePrompt: false,
+    enhancePrompt: true,
     customPrompt: "",
   });
   const [hasServerKey, setHasServerKey] = useState(initialViduHasKey);

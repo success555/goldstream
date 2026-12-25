@@ -332,7 +332,7 @@ export function connectViduEditingSocket(
       prompt,
       images,
       model = "vidu-s3",
-      enhance = false
+      enhance = true
     ) => {
       if (!ws || ws.readyState !== WebSocket.OPEN) return;
       seqId += 1;
