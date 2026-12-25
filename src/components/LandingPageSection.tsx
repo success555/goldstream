@@ -16,6 +16,7 @@ import {
   Wand2,
 } from "lucide-react";
 import { GOLDSTREAM_TIERS } from "@/components/PricingSection";
+import { formatCreditDuration } from "@/lib/pricing";
 
 interface LandingPageSectionProps {
   onViewPricing: () => void;
@@ -333,7 +334,7 @@ export function LandingPageSection({
                   <span className="text-xs text-zinc-400">/ month</span>
                 </div>
                 <p className="mt-1 font-mono text-xs text-amber-300">
-                  {tier.credits.toLocaleString()} credits (~{(tier.credits / 60).toFixed(1)} mins)
+                  {tier.credits.toLocaleString()} credits ({formatCreditDuration(tier.credits)})
                 </p>
                 <ul className="mt-4 space-y-2">
                   {tier.features.slice(0, 3).map((f) => (

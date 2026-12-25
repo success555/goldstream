@@ -13,6 +13,21 @@ export interface PricingTier {
   bachsProductId?: string | null;
 }
 
+/** Format 1-credit-per-second balances into exact clock hours, minutes, and seconds. */
+export function formatCreditDuration(credits: number): string {
+  const totalSec = Math.max(0, Math.floor(Number(credits) || 0));
+  const hours = Math.floor(totalSec / 3600);
+  const mins = Math.floor((totalSec % 3600) / 60);
+  const secs = totalSec % 60;
+
+  if (hours > 0) {
+    const parts = [`${hours}h`, `${mins}m`];
+    if (secs > 0) parts.push(`${secs}s`);
+    return parts.join(" ");
+  }
+  return secs > 0 || mins === 0 ? `${mins}m ${secs}s` : `${mins}m`;
+}
+
 export const DEFAULT_GOLDSTREAM_TIERS: PricingTier[] = [
   {
     id: "standard",
@@ -22,7 +37,7 @@ export const DEFAULT_GOLDSTREAM_TIERS: PricingTier[] = [
     popular: false,
     tagline: "For creators starting with live camera-to-image transformation.",
     features: [
-      "700 credits / month (~11.7 mins live)",
+      "700 credits / month (11m 40s live)",
       "1 credit = 1 second of live Gold stream Ai",
       "Device default camera & mic capture",
       "Up to 1080p real-time stream output",
@@ -37,7 +52,7 @@ export const DEFAULT_GOLDSTREAM_TIERS: PricingTier[] = [
     popular: true,
     tagline: "Balanced monthly allowance for regular live streams and calls.",
     features: [
-      "3,500 credits / month (~58.3 mins live)",
+      "3,500 credits / month (58m 20s live)",
       "1 credit = 1 second of live Gold stream Ai",
       "Zero-downtime target image & prompt swaps",
       "Full WebSocket control & API Docs access",
@@ -52,7 +67,7 @@ export const DEFAULT_GOLDSTREAM_TIERS: PricingTier[] = [
     popular: false,
     tagline: "High-volume monthly capacity for heavy daily broadcasting.",
     features: [
-      "10,000 credits / month (~166.7 mins live)",
+      "10,000 credits / month (2h 46m 40s live)",
       "1 credit = 1 second of live Gold stream Ai",
       "Live session usage & duration telemetry",
       "Priority studio configuration & WSS lab",

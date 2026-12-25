@@ -17,6 +17,7 @@ import {
   ExternalLink,
   Tv,
   Coins,
+  Clock,
   History,
   CalendarClock,
   Bookmark,
@@ -28,6 +29,7 @@ import {
   Gift,
 } from "lucide-react";
 import type { DashboardCreditsSummary } from "@/app/api/dashboard/credits/route";
+import { formatCreditDuration } from "@/lib/pricing";
 import type { StudioDefaults } from "@/lib/studio-defaults";
 import {
   ImageUploadField,
@@ -1204,9 +1206,15 @@ export function StudioSection({
             </span>
             <Coins className="h-4 w-4 text-amber-400" />
           </div>
-          <p className="mt-2 font-mono text-2xl font-extrabold text-white">
-            {(creditsSummary?.creditBalance ?? 0).toLocaleString()}
-          </p>
+          <div className="mt-2 flex flex-wrap items-baseline justify-between gap-2">
+            <p className="font-mono text-2xl font-extrabold text-white">
+              {(creditsSummary?.creditBalance ?? 0).toLocaleString()}
+            </p>
+            <span className="inline-flex items-center gap-1 rounded-lg border border-amber-500/25 bg-amber-500/10 px-2 py-0.5 font-mono text-xs font-semibold text-amber-300">
+              <Clock className="h-3 w-3 shrink-0" />
+              {formatCreditDuration(creditsSummary?.creditBalance ?? 0)} available
+            </span>
+          </div>
           {creditsSummary?.balanceFrozen && !isAdmin ? (
             <p className="mt-1 text-[11px] font-semibold text-sky-300">
               Balance Frozen by Admin &bull; Contact support
@@ -1238,7 +1246,7 @@ export function StudioSection({
             {(creditsSummary?.creditsUsedAllTime ?? 0).toLocaleString()}
           </p>
           <p className="mt-1 text-[11px] text-zinc-400">
-            ~{((creditsSummary?.creditsUsedAllTime ?? 0) / 60).toFixed(1)} mins streamed &bull;{" "}
+            {formatCreditDuration(creditsSummary?.creditsUsedAllTime ?? 0)} streamed &bull;{" "}
             <span className="text-amber-300">View history &rarr;</span>
           </p>
         </button>

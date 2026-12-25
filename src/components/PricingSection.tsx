@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 import {
   DEFAULT_GOLDSTREAM_TIERS,
+  formatCreditDuration,
   type PlanId,
   type PricingTier,
 } from "@/lib/pricing";
@@ -83,7 +84,7 @@ export function PricingSection({
   }, []);
 
   const activeTier = tiers.find((t) => t.id === selectedTier) ?? tiers[1] ?? tiers[0];
-  const liveMinutes = (activeTier.credits / 60).toFixed(1);
+  const liveDuration = formatCreditDuration(activeTier.credits);
 
   const handleChoosePlan = async (tier: PricingTier) => {
     setSelectedTier(tier.id);
@@ -434,7 +435,7 @@ export function PricingSection({
       <div className="grid gap-5 md:grid-cols-3">
         {tiers.map((tier) => {
           const isSelected = tier.id === selectedTier;
-          const mins = (tier.credits / 60).toFixed(1);
+          const durationLabel = formatCreditDuration(tier.credits);
           const isCheckingOut = checkoutTierId === tier.id;
           return (
             <div
@@ -477,7 +478,7 @@ export function PricingSection({
                   </span>
                   <span className="inline-flex items-center gap-1 font-mono text-[11px] text-zinc-200">
                     <Clock className="h-3 w-3 text-amber-400" />
-                    ~{mins} mins
+                    {durationLabel}
                   </span>
                 </div>
 
@@ -540,7 +541,7 @@ export function PricingSection({
                 {activeTier.credits.toLocaleString()} credits)
               </p>
               <p className="mt-0.5 text-xs text-zinc-400">
-                Includes ~{liveMinutes} minutes of live Camera &rarr; Image streaming per month. Credits reset monthly.
+                Includes {liveDuration} of live Camera &rarr; Image streaming per month. Credits reset monthly.
               </p>
             </div>
           </div>
