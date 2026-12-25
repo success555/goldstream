@@ -309,7 +309,8 @@ export function StudioSection({
   const [maxSessionSeconds, setMaxSessionSeconds] = useState<number | null>(
     null
   );
-  const [outputAudioMuted, setOutputAudioMuted] = useState(false);
+  const [outputAudioMuted, setOutputAudioMuted] = useState(true);
+  const outputAudioMutedRef = useRef(true);
   const [likenessConsent, setLikenessConsent] = useState(false);
   const [savedPresets, setSavedPresets] = useState<SavedStudioPresetRecord[]>(
     []
@@ -441,6 +442,7 @@ export function StudioSection({
 
   const handleToggleOutputAudio = () => {
     const next = !outputAudioMuted;
+    outputAudioMutedRef.current = next;
     setOutputAudioMuted(next);
     aliRtcHandleRef.current?.setOutputMuted(next);
   };
@@ -877,6 +879,7 @@ export function StudioSection({
                     localVideoEl: sourceStageVideoRef.current,
                     remoteVideoEl: outputVideoRef.current,
                     publishAudio: cameraState.micEnabled,
+                    initialOutputMuted: outputAudioMutedRef.current,
                     captureProfile: cameraState.qualityPreset,
                     onLog: appendWsLog,
                     onJoined: () => setRtcJoined(true),
@@ -902,7 +905,7 @@ export function StudioSection({
                     },
                   })
                     .then((handle) => {
-                      handle.setOutputMuted(outputAudioMuted);
+                      handle.setOutputMuted(outputAudioMutedRef.current);
                       aliRtcHandleRef.current = handle;
                     })
                     .catch((rtcErr) => {
@@ -1957,8 +1960,8 @@ export function StudioSection({
                           onClick={handleToggleOutputAudio}
                           title={
                             outputAudioMuted
-                              ? "Unmute local speaker monitor"
-                              : "Mute local speaker monitor (prevents speaker echo)"
+                              ? "Local speaker monitor muted to prevent mic echo (unmute only with headphones)"
+                              : "Mute local speaker monitor (prevents speaker/mic echo)"
                           }
                           className="inline-flex items-center gap-1 rounded border border-white/10 bg-white/5 px-1.5 py-0.5 font-mono text-[10px] text-zinc-300 transition hover:border-amber-500/40 hover:text-amber-300"
                         >

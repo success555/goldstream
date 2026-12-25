@@ -162,6 +162,7 @@ export async function connectAliRtcEditingStream(params: {
   localVideoEl: HTMLVideoElement | null;
   remoteVideoEl: HTMLVideoElement | null;
   publishAudio?: boolean;
+  initialOutputMuted?: boolean;
   captureProfile?: "balanced" | "hd";
   onLog: (msg: string) => void;
   onJoined: () => void;
@@ -210,7 +211,7 @@ export async function connectAliRtcEditingStream(params: {
   });
 
   let activeRemoteUid: string | null = null;
-  let outputMuted = false;
+  let outputMuted = params.initialOutputMuted ?? true;
 
   const isTargetRenderUid = (uid: string): boolean => {
     const targetRenderUid = (params.renderUid || params.rtc.render_uid || "").trim();
@@ -294,6 +295,7 @@ export async function connectAliRtcEditingStream(params: {
     `Joining AliRTC channel ${params.rtc.channel_id || "(from token)"} as ${params.rtc.user_id || "publisher"}`
   );
   await engine.joinChannel(authParam, params.rtc.user_id || "goldstream_user");
+  engine.setPlayoutVolume?.(outputMuted ? 0 : 100);
   params.onLog("AliRTC channel joined.");
   params.onJoined();
 
